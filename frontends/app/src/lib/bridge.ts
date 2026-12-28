@@ -125,11 +125,24 @@ export function apiUrl(path: string): string {
   return base && path.startsWith('/api/') ? base + path.slice(4) : path;
 }
 
+function pluginAuthHeaders(): Record<string, string> {
+  if (!fileUniPluginApiBase()) return {};
+  try {
+    const raw = globalThis.localStorage.getItem('fileuni-auth');
+    const parsed = raw ? JSON.parse(raw) : null;
+    const token = parsed?.state?.currentUserData?.access_token;
+    return typeof token === 'string' && token ? { Authorization: 'Bearer ' + token } : {};
+  } catch {
+    return {};
+  }
+}
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const r = await fetch(apiUrl(url), {
     ...options,
     headers: {
       'content-type': 'application/json',
+      ...pluginAuthHeaders(),
       ...(options?.headers || {}),
     },
   });
@@ -154,6 +167,7 @@ export const bridge = {
     const r = await fetch(apiUrl('/api/config/default'), {
       headers: {
         'content-type': 'text/plain',
+        ...pluginAuthHeaders(),
       },
     });
     const text = await r.text().catch(() => '');
@@ -296,6 +310,41 @@ export const bridge = {
       };
     }
 
+    if (fileUniPluginApiBase()) {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const r = await fetch(apiUrl('/api/runtime/logs/stream'), {
+            headers: pluginAuthHeaders(),
+            signal: controller.signal,
+          });
+          if (!r.ok || !r.body) throw new Error('HTTP ' + r.status);
+          const reader = r.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split('\n\n');
+            buffer = parts.pop() || '';
+            for (const part of parts) {
+              const line = part.split('\n').find((item) => item.startsWith('data:'));
+              if (!line) continue;
+              try {
+                onRecord(JSON.parse(line.slice(5).trim()) as LogRecord);
+              } catch (err) {
+                console.warn('[IKB] Failed to parse log event', err);
+              }
+            }
+          }
+        } catch (err) {
+          if (!controller.signal.aborted && onError) onError(err);
+        }
+      })();
+      return () => controller.abort();
+    }
+
     const es = new EventSource(apiUrl('/api/runtime/logs/stream'));
     es.onmessage = (ev) => {
       try {
@@ -330,6 +379,7 @@ export const bridge = {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        ...pluginAuthHeaders(),
       },
       body: JSON.stringify({ url, proxy, githubProxy }),
     });

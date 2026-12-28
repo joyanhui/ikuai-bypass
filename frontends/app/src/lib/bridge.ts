@@ -116,7 +116,7 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 }
 
 export function fileUniPluginApiBase(): string {
-  const match = globalThis.location.pathname.match(/^\/api\/v1\/plugins\/([^/]+)\/ui(?:\/|$)/);
+  const match = globalThis.location?.pathname?.match(/^\/api\/v1\/plugins\/([^/]+)\/ui(?:\/|$)/);
   return match ? `/api/v1/plugins/${match[1]}/api` : '';
 }
 

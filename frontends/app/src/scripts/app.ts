@@ -80,6 +80,7 @@ const applyStateFromRawYaml = () => {
 // ============================================
 // Toast 提示系统
 // ============================================
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const showToast = (message: string, duration = 2000) => {
   const toast = document.getElementById('toast');
   const toastText = document.getElementById('toastText');
@@ -89,13 +90,56 @@ const showToast = (message: string, duration = 2000) => {
   toast.classList.remove('opacity-0', 'translate-y-4');
   toast.classList.add('opacity-100', 'translate-y-0');
   
-  setTimeout(() => {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
     toast.classList.add('opacity-0', 'translate-y-4');
     toast.classList.remove('opacity-100', 'translate-y-0');
   }, duration);
 };
 
 const tt = (key: string, vars?: Record<string, string | number>) => t(key, vars);
+
+let savedRawYaml = '';
+let configDirty = false;
+let saveInFlight = false;
+let runActionInFlight = false;
+let statusConnected = false;
+
+const renderSaveHint = (kind: 'dirty' | 'saved' | 'saving' | 'failed' | 'clean') => {
+  const hint = document.getElementById('saveHint');
+  if (!hint) return;
+  const styles: Record<typeof kind, string> = {
+    dirty: 'rounded-full border border-amber-600/50 bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900 dark:border-amber-400/60 dark:bg-amber-500/20 dark:text-amber-200',
+    saved: 'rounded-full border border-emerald-700/40 bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-900 dark:border-emerald-400/50 dark:bg-emerald-500/20 dark:text-emerald-200',
+    saving: 'rounded-full border border-blue-700/40 bg-blue-100 px-3 py-1 text-sm font-semibold text-blue-900 dark:border-blue-400/50 dark:bg-blue-500/20 dark:text-blue-200',
+    failed: 'rounded-full border border-red-700/50 bg-red-100 px-3 py-1 text-sm font-semibold text-red-900 dark:border-red-400/60 dark:bg-red-500/20 dark:text-red-200',
+    clean: 'text-sm text-gray-700 dark:text-gray-300',
+  };
+  hint.className = styles[kind];
+  hint.textContent =
+    kind === 'dirty' ? tt('config.unsaved')
+    : kind === 'saved' ? tt('config.saved_hint')
+    : kind === 'saving' ? tt('config.saving')
+    : kind === 'failed' ? tt('config.save_failed_hint')
+    : '';
+};
+
+const refreshDirty = () => {
+  configDirty = state.rawYaml !== savedRawYaml;
+  renderSaveHint(configDirty ? 'dirty' : 'clean');
+  return configDirty;
+};
+
+const markConfigSaved = () => {
+  savedRawYaml = state.rawYaml;
+  configDirty = false;
+};
+
+const moduleLabel = (code: string) => {
+  const key = `module.${code}`;
+  const label = tt(key);
+  return label === key ? code : label;
+};
 
 // ============================================
 // GitHub Proxy (ghproxy) 快速选择
@@ -595,7 +639,10 @@ const captureRemoteInitialUrl = () => {
 };
 
 const useEmbeddedDefaultConfig = async () => {
+  if (!window.confirm(tt(configDirty ? 'confirm.overwrite_dirty' : 'confirm.use_default'))) return;
   const hint = document.getElementById('remoteHint');
+  const btn = document.getElementById('btnUseDefaultConfig') as HTMLButtonElement | null;
+  if (btn) { btn.disabled = true; btn.textContent = tt('remote.btn_loading'); }
   if (hint) hint.textContent = tt('remote.hint.loading');
   try {
     const text = await bridge.getEmbeddedDefaultConfig();
@@ -606,11 +653,14 @@ const useEmbeddedDefaultConfig = async () => {
     refreshEditorFromRawYaml();
     setRemoteTemplateTip(null);
     if (hint) hint.textContent = tt('remote.hint.default_success');
+    refreshDirty();
     closeModal('remoteConfigModal');
     showToast(tt('toast.default_config_loaded'), 4200);
   } catch (err) {
     if (hint) hint.textContent = tt('remote.hint.failed', { message: getErrorMessage(err) });
     showToast(tt('toast.load_failed'));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = tt('remote.btn_use_default'); }
   }
 };
 
@@ -772,7 +822,7 @@ const appendLog = (line: string) => {
 const clearLogs = () => {
   const container = document.getElementById('logContainer');
   if (!container) return;
-  container.innerHTML = `<div class="text-gray-400 dark:text-gray-500 italic" data-i18n="logs.waiting">${t('logs.waiting')}</div>`;
+  container.innerHTML = `<div class="text-gray-300 italic" data-i18n="logs.waiting">${t('logs.waiting')}</div>`;
 };
 
 const startLogStream = async () => {
@@ -825,6 +875,8 @@ const loadInitialLogs = async () => {
 const updateStatus = async () => {
   try {
     const st = await bridge.runtimeStatus();
+    statusConnected = true;
+    document.getElementById('btnReconnect')?.classList.add('hidden');
     state.isRunning = st.running;
     state.isCronRunning = st.cron_running;
     state.lastRuntimeStatus = st;
@@ -852,10 +904,10 @@ const updateStatus = async () => {
     
     // 更新副状态
     if (st.running) {
-      subStatus.textContent = t('status.sub.running_module', { module: st.module || state.selectedModule });
+      subStatus.textContent = t('status.sub.running_module', { module: moduleLabel(st.module || state.selectedModule) });
     } else if (st.cron_running && st.next_run_at) {
       subStatus.textContent = t('status.sub.scheduled_next', {
-        module: st.module || state.selectedModule,
+        module: moduleLabel(st.module || state.selectedModule),
         next: st.next_run_at,
       });
     } else if (st.last_run_at) {
@@ -868,7 +920,9 @@ const updateStatus = async () => {
     updateCronButton();
      
   } catch (e) {
+    statusConnected = false;
     state.lastRuntimeStatus = null;
+    document.getElementById('btnReconnect')?.classList.remove('hidden');
     const badge = document.getElementById('statusBadge');
     const mainStatus = document.getElementById('mainStatus');
     const subStatus = document.getElementById('subStatus');
@@ -877,8 +931,9 @@ const updateStatus = async () => {
       badge.className = 'px-3 py-1 rounded-full text-xs font-semibold status-pending flex items-center gap-1.5';
       badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>${t('status.badge.connecting')}`;
     }
-    if (mainStatus) mainStatus.textContent = '--';
+    if (mainStatus) mainStatus.textContent = t('status.disconnected_title');
     if (subStatus) subStatus.textContent = t('status.sub.disconnected');
+    updateCronButton();
   }
 };
 
@@ -889,6 +944,9 @@ const updateCronButton = () => {
     stopBtn.remove();
   }
   if (!runBtn) return;
+  if (runActionInFlight) return;
+  runBtn.disabled = !statusConnected;
+  runBtn.title = statusConnected ? '' : t('status.sub.disconnected');
 
   if (state.isRunning || state.isCronRunning) {
     runBtn.textContent = state.isCronRunning ? t('runtime.action.stop_cron') : t('runtime.action.stop');
@@ -899,8 +957,14 @@ const updateCronButton = () => {
   }
 
   runBtn.dataset.action = 'run';
+  const danger = state.selectedRunMode === 'clean';
+  runBtn.classList.toggle('bg-red-600', danger);
+  runBtn.classList.toggle('hover:bg-red-700', danger);
+  runBtn.classList.toggle('shadow-red-600/30', danger);
+  runBtn.classList.toggle('bg-primary-600', !danger);
+  runBtn.classList.toggle('hover:bg-primary-700', !danger);
+  runBtn.classList.toggle('shadow-primary-600/30', !danger);
   runBtn.classList.remove('bg-red-500', 'hover:bg-red-600', 'shadow-red-500/30');
-  runBtn.classList.add('bg-primary-600', 'hover:bg-primary-700', 'shadow-primary-600/30');
 
   const labels: Record<typeof state.selectedRunMode, string> = {
     once: t('runtime.action.run_once'),
@@ -926,7 +990,9 @@ const setRunningPreview = (text: string) => {
 
 const updateRunModeUI = () => {
   document.querySelectorAll('.run-mode-chip').forEach((chip) => {
-    chip.classList.toggle('active', chip.getAttribute('data-run-mode') === state.selectedRunMode);
+    const active = chip.getAttribute('data-run-mode') === state.selectedRunMode;
+    chip.classList.toggle('active', active);
+    chip.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
 
   const showCron = state.selectedRunMode === 'cron' || state.selectedRunMode === 'cronAft';
@@ -980,6 +1046,7 @@ const applyRawEditorToState = () => {
     state.rawYaml = getRawEditorValue();
     applyStateFromRawYaml();
     if (hint) hint.textContent = tt('raw.hint.synced');
+    refreshDirty();
     bindConfigFields();
     renderCmd();
     return true;
@@ -1027,6 +1094,7 @@ const initRunModeSelection = () => {
       state.selectedRunMode = (chip.getAttribute('data-run-mode') as typeof state.selectedRunMode) || 'once';
       state.cfg.runMode = state.selectedRunMode;
       state.rawYaml = updateYamlPaths(state.rawYaml, [{ path: ['run-mode'], value: state.selectedRunMode }]);
+      refreshDirty();
       updateRunModeUI();
       refreshEditorFromRawYaml();
     });
@@ -1041,7 +1109,9 @@ const updateModuleUI = () => {
   const grid = document.getElementById('moduleGrid');
   if (!grid) return;
   grid.querySelectorAll('.module-chip').forEach((c) => {
-    c.classList.toggle('active', c.getAttribute('data-module') === state.selectedModule);
+    const active = c.getAttribute('data-module') === state.selectedModule;
+    c.classList.toggle('active', active);
+    c.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
 };
 
@@ -1058,6 +1128,7 @@ const initModuleSelection = () => {
       state.selectedModule = chip.getAttribute('data-module') || 'ispdomain';
       state.cfg.mode = state.selectedModule;
       state.rawYaml = updateYamlPaths(state.rawYaml, [{ path: ['mode'], value: state.selectedModule }]);
+      refreshDirty();
       updateModuleUI();
       refreshEditorFromRawYaml();
     });
@@ -1069,28 +1140,55 @@ const initModuleSelection = () => {
 // 快速操作
 // ============================================
 const initQuickActions = () => {
+  document.getElementById('btnReconnect')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnReconnect') as HTMLButtonElement | null;
+    if (btn) { btn.disabled = true; btn.textContent = tt('remote.btn_loading'); }
+    await updateStatus();
+    if (btn) { btn.disabled = false; btn.textContent = tt('status.reconnect'); }
+    if (!statusConnected) showToast(tt('status.sub.disconnected'), 3600);
+  });
+
   document.getElementById('btnRunAction')?.addEventListener('click', async () => {
+    if (runActionInFlight) return;
+    const runBtn = document.getElementById('btnRunAction') as HTMLButtonElement | null;
+    const action = runBtn?.dataset.action || 'run';
+    if (action === 'stop' && !state.isCronRunning && !window.confirm(tt('confirm.stop_task'))) return;
+    if (action === 'run' && state.selectedRunMode === 'clean') {
+      const cleanTag = (document.getElementById('cleanTagInput') as HTMLInputElement | null)?.value.trim() || '';
+      if (!cleanTag) {
+        showToast(t('toast.clean_requires_tag'), 3600);
+        document.getElementById('cleanTagInput')?.focus();
+        return;
+      }
+      const msg = cleanTag === 'cleanAll' ? tt('confirm.clean_all') : tt('confirm.clean_one', { tag: cleanTag });
+      if (!window.confirm(msg)) return;
+    }
+    runActionInFlight = true;
+    if (runBtn) {
+      runBtn.disabled = true;
+      runBtn.textContent = action === 'stop' ? tt('runtime.action.stopping')
+        : state.selectedRunMode === 'clean' ? tt('runtime.action.cleaning')
+        : tt('runtime.action.starting');
+    }
     try {
-      const action = (document.getElementById('btnRunAction') as HTMLButtonElement | null)?.dataset.action || 'run';
       if (action === 'stop') {
         if (state.isCronRunning) {
           await openStopCronModal();
           return;
         }
         await bridge.runtimeStop();
+        state.isRunning = false;
         showToast(t('toast.task_stopped'));
+        void updateStatus();
         return;
       }
 
       if (state.selectedRunMode === 'clean') {
         const cleanTag = (document.getElementById('cleanTagInput') as HTMLInputElement | null)?.value.trim() || '';
-        if (!cleanTag) {
-          showToast(t('toast.clean_requires_tag'));
-          return;
-        }
         showToast(t('toast.clean_running'));
         await bridge.runtimeClean(cleanTag);
         showToast(tt('toast.clean_done'));
+        void updateStatus();
         return;
       }
 
@@ -1099,7 +1197,7 @@ const initQuickActions = () => {
         const started = await bridge.runtimeRunOnce(state.selectedModule);
         if (started) {
           state.isRunning = true;
-          setRunningPreview(tt('status.sub.running_module', { module: state.selectedModule }));
+          setRunningPreview(tt('status.sub.running_module', { module: moduleLabel(state.selectedModule) }));
           showToast(tt('toast.task_started'));
         } else {
           state.isRunning = true;
@@ -1122,7 +1220,7 @@ const initQuickActions = () => {
         // started=false 表示任务已在运行。
         state.isRunning = true;
         state.isCronRunning = true;
-        setRunningPreview(tt('status.sub.running_module', { module: state.selectedModule }));
+        setRunningPreview(tt('status.sub.running_module', { module: moduleLabel(state.selectedModule) }));
         showToast(tt('toast.entered_cron'));
         return;
       }
@@ -1132,7 +1230,11 @@ const initQuickActions = () => {
       updateCronButton();
       showToast(tt('toast.entered_cronaft'));
     } catch (err) {
-      showToast(tt('toast.start_failed', { message: getErrorMessage(err) }));
+      showToast(tt('toast.start_failed', { message: getErrorMessage(err) }), 4200);
+      void updateStatus();
+    } finally {
+      runActionInFlight = false;
+      updateCronButton();
     }
   });
 
@@ -1500,21 +1602,37 @@ const commitBasicConfigToRawYaml = () => {
   ]);
   applyStateFromRawYaml();
   refreshEditorFromRawYaml();
+  refreshDirty();
 };
 
 const saveConfig = async () => {
+  if (saveInFlight) return;
+  if (state.selectedConfigTab === 'raw' && !applyRawEditorToState()) {
+    return;
+  }
+  if (state.selectedConfigTab === 'visual') {
+    commitBasicConfigToRawYaml();
+  }
+  saveInFlight = true;
+  const buttons = ['btnSaveConfig', 'btnSaveProxy']
+    .map((id) => document.getElementById(id) as HTMLButtonElement | null)
+    .filter((b): b is HTMLButtonElement => !!b);
+  buttons.forEach((b) => { b.disabled = true; b.textContent = tt('config.saving'); });
+  renderSaveHint('saving');
   try {
-    if (state.selectedConfigTab === 'raw' && !applyRawEditorToState()) {
-      return;
-    }
-    if (state.selectedConfigTab === 'visual') {
-      commitBasicConfigToRawYaml();
-    }
     await bridge.saveRawYaml(state.rawYaml);
+    markConfigSaved();
+    renderSaveHint('saved');
     showToast(tt('toast.config_saved'));
     await loadBackend();
+    renderSaveHint('saved');
   } catch (err) {
-    showToast(tt('toast.save_failed', { message: getErrorMessage(err) }), 3200);
+    refreshDirty();
+    renderSaveHint('failed');
+    showToast(tt('toast.save_failed', { message: getErrorMessage(err) }), 5200);
+  } finally {
+    saveInFlight = false;
+    buttons.forEach((b) => { b.disabled = false; b.textContent = tt('config.save'); });
   }
 };
 
@@ -1525,9 +1643,13 @@ const loadRemoteConfig = async () => {
 
   if (!url) {
     if (hint) hint.textContent = tt('remote.hint.empty_url');
+    input?.focus();
     return;
   }
+  if (!window.confirm(tt(configDirty ? 'confirm.overwrite_dirty' : 'confirm.load_remote'))) return;
 
+  const btn = document.getElementById('btnLoadRemote') as HTMLButtonElement | null;
+  if (btn) { btn.disabled = true; btn.textContent = tt('remote.btn_loading'); }
   if (hint) hint.textContent = tt('remote.hint.loading');
 
   try {
@@ -1538,13 +1660,16 @@ const loadRemoteConfig = async () => {
     bindConfigFields();
     renderCmd();
     refreshEditorFromRawYaml();
+    refreshDirty();
     if (hint) hint.textContent = tt('remote.hint.success');
     setRemoteTemplateTip(null);
     closeModal('remoteConfigModal');
     showToast(tt('toast.remote_loaded'), 4200);
   } catch (err) {
     if (hint) hint.textContent = tt('remote.hint.failed', { message: getErrorMessage(err) });
-    showToast(tt('toast.load_failed'));
+    showToast(tt('toast.load_failed'), 4200);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = tt('remote.btn_load'); }
   }
 };
 
@@ -1664,7 +1789,7 @@ const RULE_LIST_META: Record<RuleListKey, {
 
 const createEmptyState = (text: string) => {
   const div = document.createElement('div');
-  div.className = 'rounded-2xl border border-dashed border-gray-200 bg-white/50 px-4 py-6 text-center text-sm text-gray-400 dark:border-gray-700 dark:bg-gray-900/20 dark:text-gray-500';
+  div.className = 'rounded-2xl border border-dashed border-gray-400 bg-white/70 px-4 py-6 text-center text-sm text-gray-600 dark:border-gray-500 dark:bg-gray-900/40 dark:text-gray-300';
   div.textContent = text;
   return div;
 };
@@ -1819,6 +1944,7 @@ const createRuleList = <K extends RuleListKey>(listKey: K) => {
     deleteBtn.className = 'rule-inline-btn rule-inline-btn-danger';
     deleteBtn.textContent = tt('common.delete');
     deleteBtn.addEventListener('click', () => {
+      if (!window.confirm(tt('confirm.delete_rule', { name: getRulePrimaryText(listKey, item) }))) return;
       const pathMap: Record<RuleListKey, string> = {
         customIsp: 'custom-isp',
         ipGroup: 'ip-group',
@@ -1829,7 +1955,8 @@ const createRuleList = <K extends RuleListKey>(listKey: K) => {
       state.rawYaml = removeYamlSeqItem(state.rawYaml, [pathMap[listKey]], index);
       applyStateFromRawYaml();
       bindConfigFields();
-      showToast(tt('toast.rule_deleted'));
+      refreshDirty();
+      showToast(tt('toast.rule_deleted_unsaved'), 3600);
     });
 
     actions.appendChild(viewBtn);
@@ -1871,7 +1998,7 @@ const openRuleEditor = (listKey: RuleListKey, index: number, readonly: boolean) 
   if (title) title.textContent = readonly ? tt('rule.editor.title.view', { title: meta.title }) : index >= 0 ? tt('rule.editor.title.edit', { title: meta.title }) : tt('rule.editor.title.create', { title: meta.title });
   if (subtitle) subtitle.textContent = readonly ? tt('rule.editor.subtitle.readonly') : tt('rule.editor.subtitle.edit');
   if (saveBtn) saveBtn.classList.toggle('hidden', readonly);
-  if (delBtn) delBtn.classList.toggle('hidden', readonly);
+  if (delBtn) delBtn.classList.toggle('hidden', readonly || index < 0);
 
   const draft = structuredClone(item) as RuleDraft;
   form.innerHTML = '';
@@ -1980,13 +2107,15 @@ const openRuleEditor = (listKey: RuleListKey, index: number, readonly: boolean) 
       state.rawYaml = upsertYamlSeqItem(state.rawYaml, [pathMap[listKey]], index, payloadMap[listKey]);
       applyStateFromRawYaml();
       bindConfigFields();
+      refreshDirty();
       closeModal('ruleEditorModal');
-      showToast(tt('toast.rule_updated'));
+      showToast(tt('toast.rule_updated_unsaved'), 3600);
     };
   }
 
   if (delBtn) {
     delBtn.onclick = () => {
+      if (!window.confirm(tt('confirm.delete_rule', { name: getRulePrimaryText(listKey, item) }))) return;
       const pathMap: Record<RuleListKey, string> = {
         customIsp: 'custom-isp',
         ipGroup: 'ip-group',
@@ -1997,8 +2126,9 @@ const openRuleEditor = (listKey: RuleListKey, index: number, readonly: boolean) 
       state.rawYaml = removeYamlSeqItem(state.rawYaml, [pathMap[listKey]], index);
       applyStateFromRawYaml();
       bindConfigFields();
+      refreshDirty();
       closeModal('ruleEditorModal');
-      showToast(tt('toast.rule_deleted'));
+      showToast(tt('toast.rule_deleted_unsaved'), 3600);
     };
   }
 
@@ -2259,7 +2389,7 @@ const renderPresets = () => {
   const presets: CmdPreset[] = loadJson('ikb_cmd_presets', []);
   
   if (presets.length === 0) {
-    container.innerHTML = `<div class="text-sm text-gray-400 italic">${tt('cmd.presets.empty')}</div>`;
+    container.innerHTML = `<div class="text-sm text-gray-700 dark:text-gray-300 italic">${tt('cmd.presets.empty')}</div>`;
     return;
   }
   
@@ -2270,8 +2400,8 @@ const renderPresets = () => {
     div.innerHTML = `
       <span class="text-sm font-medium text-gray-700 dark:text-gray-300">${preset.name}</span>
       <div class="flex gap-2">
-        <button class="text-xs text-primary-600 dark:text-primary-400 font-medium px-2 py-1" data-load="${index}">${tt('common.load')}</button>
-        <button class="text-xs text-red-500 font-medium px-2 py-1" data-del="${index}">${tt('common.delete')}</button>
+        <button class="text-xs text-primary-700 dark:text-primary-300 font-semibold px-2 py-1" data-load="${index}">${tt('common.load')}</button>
+        <button class="text-xs text-red-700 dark:text-red-300 font-semibold px-2 py-1" data-del="${index}">${tt('common.delete')}</button>
       </div>
     `;
     
@@ -2295,6 +2425,7 @@ const renderPresets = () => {
     });
     
     div.querySelector('[data-del]')?.addEventListener('click', () => {
+      if (!window.confirm(tt('confirm.delete_preset', { name: preset.name }))) return;
       presets.splice(index, 1);
       saveJson('ikb_cmd_presets', presets);
       renderPresets();
@@ -2319,6 +2450,7 @@ const loadBackend = async () => {
     state.cfg = parsed.cfg;
     state.confPath = parsed.confPath;
     state.rawYaml = rawYamlFromBackend || yamlDump(toBackendPayload(parsed.cfg));
+    markConfigSaved();
     applyStateFromRawYaml();
     bindConfigFields();
     renderCmd();
@@ -2391,6 +2523,7 @@ const initLanguageToggle = () => {
     }
 
     syncStopCronModalFromStatus(state.lastRuntimeStatus);
+    if (configDirty) renderSaveHint('dirty');
     renderPresets();
     bindConfigFields();
   });
@@ -2470,6 +2603,21 @@ const init = async () => {
   if (cronInput && state.cfg.cron) {
     cronInput.value = state.cfg.cron;
   }
+  cronInput?.addEventListener('input', () => {
+    state.cfg.cron = cronInput.value;
+    state.rawYaml = updateYamlPaths(state.rawYaml, [{ path: ['cron'], value: cronInput.value }]);
+    const inline = document.getElementById('cfgCronInline') as HTMLInputElement | null;
+    if (inline) inline.value = cronInput.value;
+    refreshDirty();
+  });
+  getRawEditorTextarea()?.addEventListener('input', () => {
+    configDirty = getRawEditorValue() !== savedRawYaml;
+    renderSaveHint(configDirty ? 'dirty' : 'clean');
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (!configDirty) return;
+    event.preventDefault();
+  });
   
   console.log('iKuai Bypass App initialized');
 };

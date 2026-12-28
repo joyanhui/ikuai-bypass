@@ -115,9 +115,35 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return await t.core.invoke(cmd, args || {});
 }
 
-export function fileUniPluginApiBase(): string {
+export type MountContext = {
+  theme: 'light' | 'dark';
+  locale: string;
+  apiBase: string;
+  pluginId: string;
+  authToken: string | null;
+};
+
+type BridgeConfig = {
+  apiBase?: string;
+  authToken?: string | null;
+};
+
+let bridgeConfig: BridgeConfig | null = null;
+
+export function configureBridge(config: BridgeConfig | null): void {
+  bridgeConfig = config;
+}
+
+export function legacyPluginApiBase(): string {
   const match = globalThis.location?.pathname?.match(/^\/api\/v1\/plugins\/([^/]+)\/ui(?:\/|$)/);
   return match ? `/api/v1/plugins/${match[1]}/api` : '';
+}
+
+export function fileUniPluginApiBase(): string {
+  if (bridgeConfig && bridgeConfig.apiBase !== undefined) {
+    return bridgeConfig.apiBase.replace(/\/+$/, '');
+  }
+  return legacyPluginApiBase();
 }
 
 export function apiUrl(path: string): string {
@@ -127,6 +153,10 @@ export function apiUrl(path: string): string {
 
 function pluginAuthHeaders(): Record<string, string> {
   if (!fileUniPluginApiBase()) return {};
+  if (bridgeConfig && 'authToken' in bridgeConfig) {
+    const token = bridgeConfig.authToken;
+    return typeof token === 'string' && token ? { Authorization: 'Bearer ' + token } : {};
+  }
   try {
     const raw = globalThis.localStorage.getItem('fileuni-auth');
     const parsed = raw ? JSON.parse(raw) : null;

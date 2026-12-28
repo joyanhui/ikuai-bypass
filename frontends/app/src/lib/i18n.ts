@@ -846,6 +846,11 @@ const EN: Dict = {
 const DICT: Record<Language, Dict> = { zh: ZH, en: EN };
 
 let currentLanguage: Language = "zh";
+let languageRoot: HTMLElement | null = null;
+
+export function setLanguageRoot(root: HTMLElement | null): void {
+  languageRoot = root;
+}
 
 export function initLanguage(): Language {
   const saved = loadJson<Language>(STORAGE_KEY, "zh");
@@ -858,9 +863,9 @@ export function getLanguage(): Language {
   return currentLanguage;
 }
 
-export function setLanguage(lang: Language): void {
+export function setLanguage(lang: Language, persist = true): void {
   currentLanguage = lang === "en" ? "en" : "zh";
-  saveJson(STORAGE_KEY, currentLanguage);
+  if (persist) saveJson(STORAGE_KEY, currentLanguage);
   applyLanguageToDocument(currentLanguage);
 }
 
@@ -879,16 +884,22 @@ export function t(key: string, vars?: Record<string, string | number>): string {
 }
 
 export function applyLanguageToDocument(lang: Language): void {
-  const html = document.documentElement;
-  html.dataset.lang = lang;
-  html.lang = lang === "en" ? "en" : "zh-CN";
+  const scope: ParentNode = languageRoot ?? document;
+  if (languageRoot) {
+    languageRoot.dataset.lang = lang;
+    languageRoot.lang = lang === "en" ? "en" : "zh-CN";
+  } else {
+    const html = document.documentElement;
+    html.dataset.lang = lang;
+    html.lang = lang === "en" ? "en" : "zh-CN";
+  }
 
   const locked = (el: HTMLElement): boolean => {
     return el.dataset.brandLock === "1";
   };
 
   // text
-  document.querySelectorAll<HTMLElement>("[data-i18n]")?.forEach((el) => {
+  scope.querySelectorAll<HTMLElement>("[data-i18n]")?.forEach((el) => {
     if (locked(el)) return;
     const key = el.dataset.i18n;
     if (!key) return;
@@ -896,7 +907,7 @@ export function applyLanguageToDocument(lang: Language): void {
   });
 
   // placeholder
-  document
+  scope
     .querySelectorAll<HTMLElement>("[data-i18n-placeholder]")
     ?.forEach((el) => {
       if (locked(el)) return;
@@ -906,7 +917,7 @@ export function applyLanguageToDocument(lang: Language): void {
     });
 
   // title
-  document.querySelectorAll<HTMLElement>("[data-i18n-title]")?.forEach((el) => {
+  scope.querySelectorAll<HTMLElement>("[data-i18n-title]")?.forEach((el) => {
     if (locked(el)) return;
     const key = el.dataset.i18nTitle;
     if (!key) return;
@@ -914,7 +925,7 @@ export function applyLanguageToDocument(lang: Language): void {
   });
 
   // aria-label
-  document
+  scope
     .querySelectorAll<HTMLElement>("[data-i18n-aria-label]")
     ?.forEach((el) => {
       if (locked(el)) return;

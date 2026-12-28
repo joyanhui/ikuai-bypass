@@ -54,7 +54,9 @@
         "ikuai"
     ],
     "ui": {
+        "mount_entry": "mount.js",
         "mount_path": "/ikuai-bypass",
+        "official": true,
         "root": "index.html",
         "sandboxed": true
     },

@@ -1,11 +1,28 @@
-import { bridge, fileUniPluginApiBase } from '../lib/bridge.ts';
+import { bridge, configureBridge, legacyPluginApiBase } from '../lib/bridge.ts';
+import type { MountContext } from '../lib/bridge.ts';
 import type { RuntimeStatus } from '../lib/bridge.ts';
 import { defaultUiConfig, fromBackendMeta, toBackendPayload, yamlDump, yamlParse } from '../lib/config_model.ts';
 import type { UiConfig } from '../lib/config_model.ts';
 import { loadJson, saveJson } from '../lib/storage.ts';
-import { getLanguage, initLanguage, setLanguage, t, toggleLanguage } from '../lib/i18n.ts';
+import { getLanguage, initLanguage, setLanguage, setLanguageRoot, t, toggleLanguage } from '../lib/i18n.ts';
 import { BRAND } from '../lib/branding.ts';
 import { removeYamlSeqItem, updateYamlPaths, upsertYamlSeqItem } from '../lib/yaml_ast.ts';
+
+
+let rootEl: HTMLElement | null = null;
+let hostMode = false;
+let standaloneMode = true;
+let currentCtx: Partial<MountContext> = {};
+let statusTimer: ReturnType<typeof setInterval> | null = null;
+let cleanups: Array<() => void> = [];
+
+const byId = (id: string): HTMLElement | null =>
+  rootEl?.querySelector<HTMLElement>(`[id="${id}"]`) ?? null;
+const qs = <T extends Element = Element>(selector: string): T | null =>
+  rootEl?.querySelector<T>(selector) ?? null;
+const qsa = <T extends Element = Element>(selector: string): NodeListOf<T> =>
+  rootEl?.querySelectorAll<T>(selector) ??
+  document.createDocumentFragment().querySelectorAll<T>(selector);
 
 // ============================================
 // 全局状态
@@ -48,7 +65,7 @@ const getErrorMessage = (err: unknown): string => {
 
 const getRawEditorTextarea = () => {
   if (state.rawEditorTextarea) return state.rawEditorTextarea;
-  state.rawEditorTextarea = document.getElementById('rawEditorTextarea') as HTMLTextAreaElement | null;
+  state.rawEditorTextarea = byId('rawEditorTextarea') as HTMLTextAreaElement | null;
   return state.rawEditorTextarea;
 };
 
@@ -82,8 +99,8 @@ const applyStateFromRawYaml = () => {
 // ============================================
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const showToast = (message: string, duration = 2000) => {
-  const toast = document.getElementById('toast');
-  const toastText = document.getElementById('toastText');
+  const toast = byId('toast');
+  const toastText = byId('toastText');
   if (!toast || !toastText) return;
   
   toastText.textContent = message;
@@ -106,7 +123,7 @@ let runActionInFlight = false;
 let statusConnected = false;
 
 const renderSaveHint = (kind: 'dirty' | 'saved' | 'saving' | 'failed' | 'clean') => {
-  const hint = document.getElementById('saveHint');
+  const hint = byId('saveHint');
   if (!hint) return;
   const styles: Record<typeof kind, string> = {
     dirty: 'rounded-full border border-amber-600/50 bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900 dark:border-amber-400/60 dark:bg-amber-500/20 dark:text-amber-200',
@@ -171,8 +188,8 @@ const normalizeGhProxy = (proxy: string): string => {
 };
 
 const mountGhProxyQuickPick = (inputId: string, containerId: string) => {
-  const input = document.getElementById(inputId) as HTMLInputElement | null;
-  const container = document.getElementById(containerId);
+  const input = byId(inputId) as HTMLInputElement | null;
+  const container = byId(containerId);
   if (!input || !container) return;
 
   const proxies = [...COMMON_GITHUB_PROXIES];
@@ -272,40 +289,42 @@ const mountGhProxyQuickPick = (inputId: string, containerId: string) => {
 // Modal 系统
 // ============================================
 const openModal = (modalId: string) => {
-  const modal = document.getElementById(modalId);
+  const modal = byId(modalId);
   if (!modal) return;
   modal.classList.remove('hidden');
   // 触发重排以启动动画
   void modal.offsetWidth;
   modal.classList.add('modal-open');
-  document.body.style.overflow = 'hidden';
+  if (standaloneMode) document.body.style.overflow = 'hidden';
 };
 
 const closeModal = (modalId: string) => {
-  const modal = document.getElementById(modalId);
+  const modal = byId(modalId);
   if (!modal) return;
   modal.classList.remove('modal-open');
   setTimeout(() => {
     modal.classList.add('hidden');
     const hasOpenModal = MODAL_IDS.some((id) => {
-      const el = document.getElementById(id);
+      const el = byId(id);
       return el && !el.classList.contains('hidden');
     });
-    document.body.style.overflow = hasOpenModal ? 'hidden' : '';
+    if (standaloneMode) document.body.style.overflow = hasOpenModal ? 'hidden' : '';
   }, 300);
 };
 
 const initModalEscape = () => {
-  document.addEventListener('keydown', (event) => {
+  const onKeydown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
     const visible = [...MODAL_IDS].reverse().find((id) => {
-      const el = document.getElementById(id);
+      const el = byId(id);
       return el && !el.classList.contains('hidden');
     });
     if (visible) {
       closeModal(visible);
     }
-  });
+  };
+  document.addEventListener('keydown', onKeydown);
+  cleanups.push(() => document.removeEventListener('keydown', onKeydown));
 };
 
 // ============================================
@@ -323,13 +342,13 @@ type GithubRelease = {
 };
 
 const setTextById = (id: string, text: string) => {
-  const el = document.getElementById(id);
+  const el = byId(id);
   if (!el) return;
   el.textContent = text;
 };
 
 const setHrefById = (id: string, href: string) => {
-  const el = document.getElementById(id) as HTMLAnchorElement | null;
+  const el = byId(id) as HTMLAnchorElement | null;
   if (!el) return;
   el.href = href;
 };
@@ -371,13 +390,13 @@ const renderAboutReleaseRow = (kind: 'stable' | 'pre', rel: GithubRelease | null
 };
 
 const setAboutUpdateHint = (text: string) => {
-  const el = document.getElementById('aboutUpdateHint');
+  const el = byId('aboutUpdateHint');
   if (!el) return;
   el.textContent = text;
 };
 
 const setAboutDiagHint = (text: string) => {
-  const el = document.getElementById('aboutDiagHint');
+  const el = byId('aboutDiagHint');
   if (!el) return;
   el.textContent = text;
 };
@@ -417,7 +436,7 @@ const syncAboutModalInfo = async () => {
 };
 
 const checkUpdatesFromAboutModal = async () => {
-  const btn = document.getElementById('btnCheckUpdate') as HTMLButtonElement | null;
+  const btn = byId('btnCheckUpdate') as HTMLButtonElement | null;
   if (btn) btn.disabled = true;
   setAboutUpdateHint(t('about.update.hint.fetching'));
 
@@ -444,9 +463,9 @@ const checkUpdatesFromAboutModal = async () => {
 };
 
 const runDiagnosticsFromAboutModal = async () => {
-  const btn = document.getElementById('btnRunDiagnostics') as HTMLButtonElement | null;
-  const copyBtn = document.getElementById('btnCopyDiagnostics') as HTMLButtonElement | null;
-  const ta = document.getElementById('aboutDiagText') as HTMLTextAreaElement | null;
+  const btn = byId('btnRunDiagnostics') as HTMLButtonElement | null;
+  const copyBtn = byId('btnCopyDiagnostics') as HTMLButtonElement | null;
+  const ta = byId('aboutDiagText') as HTMLTextAreaElement | null;
 
   if (btn) btn.disabled = true;
   if (copyBtn) copyBtn.disabled = true;
@@ -479,16 +498,16 @@ const initAboutModal = () => {
 
     // 仅在未查询过时显示引导文案；避免覆盖已查询结果。
     // Show idle hint only if no results yet.
-    const stableTag = (document.getElementById('aboutStableTag')?.textContent || '').trim();
-    const preTag = (document.getElementById('aboutPreTag')?.textContent || '').trim();
+    const stableTag = (byId('aboutStableTag')?.textContent || '').trim();
+    const preTag = (byId('aboutPreTag')?.textContent || '').trim();
     if ((!stableTag || stableTag === '--') && (!preTag || preTag === '--')) {
       setAboutUpdateHint(t('about.update.hint.idle'));
     }
 
-    const diagText = ((document.getElementById('aboutDiagText') as HTMLTextAreaElement | null)?.value || '').trim();
+    const diagText = ((byId('aboutDiagText') as HTMLTextAreaElement | null)?.value || '').trim();
     if (!diagText) {
       setAboutDiagHint(t('about.diag.hint.idle'));
-      const copyBtn = document.getElementById('btnCopyDiagnostics') as HTMLButtonElement | null;
+      const copyBtn = byId('btnCopyDiagnostics') as HTMLButtonElement | null;
       if (copyBtn) copyBtn.disabled = true;
     }
     openModal('aboutModal');
@@ -496,14 +515,14 @@ const initAboutModal = () => {
 
   const close = () => closeModal('aboutModal');
 
-  document.getElementById('aboutBtn')?.addEventListener('click', () => void open());
-  document.getElementById('btnCloseAbout')?.addEventListener('click', close);
-  document.getElementById('btnCloseAboutBottom')?.addEventListener('click', close);
-  document.getElementById('aboutBackdrop')?.addEventListener('click', close);
-  document.getElementById('btnCheckUpdate')?.addEventListener('click', () => void checkUpdatesFromAboutModal());
-  document.getElementById('btnRunDiagnostics')?.addEventListener('click', () => void runDiagnosticsFromAboutModal());
-  document.getElementById('btnCopyDiagnostics')?.addEventListener('click', async () => {
-    const ta = document.getElementById('aboutDiagText') as HTMLTextAreaElement | null;
+  byId('aboutBtn')?.addEventListener('click', () => void open());
+  byId('btnCloseAbout')?.addEventListener('click', close);
+  byId('btnCloseAboutBottom')?.addEventListener('click', close);
+  byId('aboutBackdrop')?.addEventListener('click', close);
+  byId('btnCheckUpdate')?.addEventListener('click', () => void checkUpdatesFromAboutModal());
+  byId('btnRunDiagnostics')?.addEventListener('click', () => void runDiagnosticsFromAboutModal());
+  byId('btnCopyDiagnostics')?.addEventListener('click', async () => {
+    const ta = byId('aboutDiagText') as HTMLTextAreaElement | null;
     const text = (ta?.value || '').trim();
     if (!text) {
       showToast(tt('toast.diag_empty'));
@@ -533,22 +552,22 @@ const initProxyModal = () => {
 
   const close = () => closeModal('proxyModal');
 
-  document.getElementById('proxyBtn')?.addEventListener('click', open);
-  document.getElementById('proxyBackdrop')?.addEventListener('click', close);
-  document.getElementById('btnCloseProxy')?.addEventListener('click', close);
-  document.getElementById('btnCloseProxyBottom')?.addEventListener('click', close);
+  byId('proxyBtn')?.addEventListener('click', open);
+  byId('proxyBackdrop')?.addEventListener('click', close);
+  byId('btnCloseProxy')?.addEventListener('click', close);
+  byId('btnCloseProxyBottom')?.addEventListener('click', close);
 
-  document.getElementById('btnSaveProxy')?.addEventListener('click', () => void saveConfig());
+  byId('btnSaveProxy')?.addEventListener('click', () => void saveConfig());
 };
 
 // ============================================
 // 停止定时任务 Modal
 // ============================================
 const syncStopCronModalFromStatus = (st: RuntimeStatus | null) => {
-  const moduleEl = document.getElementById('stopCronModule');
-  const exprEl = document.getElementById('stopCronExpr');
-  const nextEl = document.getElementById('stopCronNext');
-  const hintEl = document.getElementById('stopCronHint');
+  const moduleEl = byId('stopCronModule');
+  const exprEl = byId('stopCronExpr');
+  const nextEl = byId('stopCronNext');
+  const hintEl = byId('stopCronHint');
 
   const safeText = (v: string | null | undefined) => {
     const s = (v || '').trim();
@@ -584,11 +603,11 @@ const openStopCronModal = async () => {
 const initStopCronModal = () => {
   const close = () => closeModal('stopCronModal');
 
-  document.getElementById('stopCronBackdrop')?.addEventListener('click', close);
-  document.getElementById('btnStopCronCancelTop')?.addEventListener('click', close);
-  document.getElementById('btnStopCronCancel')?.addEventListener('click', close);
+  byId('stopCronBackdrop')?.addEventListener('click', close);
+  byId('btnStopCronCancelTop')?.addEventListener('click', close);
+  byId('btnStopCronCancel')?.addEventListener('click', close);
 
-  const confirmBtn = document.getElementById('btnStopCronConfirm') as HTMLButtonElement | null;
+  const confirmBtn = byId('btnStopCronConfirm') as HTMLButtonElement | null;
   confirmBtn?.addEventListener('click', async () => {
     if (!confirmBtn) return;
     const old = confirmBtn.textContent;
@@ -610,7 +629,7 @@ const initStopCronModal = () => {
 };
 
 const setRemoteTemplateTip = (message: string | null) => {
-  const el = document.getElementById('remoteTemplateTip');
+  const el = byId('remoteTemplateTip');
   if (!el) return;
   if (!message) {
     el.textContent = '';
@@ -622,12 +641,12 @@ const setRemoteTemplateTip = (message: string | null) => {
 };
 
 const getRemoteUrlInput = () => {
-  return document.getElementById('remoteUrl') as HTMLInputElement | null;
+  return byId('remoteUrl') as HTMLInputElement | null;
 };
 
 const syncRemoteResetButton = () => {
   const input = getRemoteUrlInput();
-  const btn = document.getElementById('btnResetRemote');
+  const btn = byId('btnResetRemote');
   if (!btn || !input) return;
   const changed = input.value.trim() !== remoteInitialUrl.trim();
   btn.classList.toggle('hidden', !changed);
@@ -640,8 +659,8 @@ const captureRemoteInitialUrl = () => {
 
 const useEmbeddedDefaultConfig = async () => {
   if (!window.confirm(tt(configDirty ? 'confirm.overwrite_dirty' : 'confirm.use_default'))) return;
-  const hint = document.getElementById('remoteHint');
-  const btn = document.getElementById('btnUseDefaultConfig') as HTMLButtonElement | null;
+  const hint = byId('remoteHint');
+  const btn = byId('btnUseDefaultConfig') as HTMLButtonElement | null;
   if (btn) { btn.disabled = true; btn.textContent = tt('remote.btn_loading'); }
   if (hint) hint.textContent = tt('remote.hint.loading');
   try {
@@ -665,7 +684,7 @@ const useEmbeddedDefaultConfig = async () => {
 };
 
 const applyRemoteGhProxyPrefix = (prefix: string) => {
-  const input = document.getElementById('remoteUrl') as HTMLInputElement | null;
+  const input = byId('remoteUrl') as HTMLInputElement | null;
   if (!input) return;
   const raw = input.value.trim();
   const stripped = REMOTE_GHPROXY_PREFIXES.reduce((current, item) => {
@@ -694,7 +713,7 @@ const applyHostContext = (theme: unknown, locale: unknown) => {
   if (typeof locale === 'string' && locale) {
     const next = locale.toLowerCase().startsWith('zh') ? 'zh' : 'en';
     if (next !== getLanguage()) {
-      setLanguage(next);
+      setLanguage(next, false);
       void updateStatus();
       updateRunModeUI();
       updateCronButton();
@@ -705,18 +724,26 @@ const applyHostContext = (theme: unknown, locale: unknown) => {
 };
 
 const initHostContext = () => {
-  if (!fileUniPluginApiBase()) return;
-  document.documentElement.dataset.fileuniPlugin = '1';
-  document.getElementById('themeToggle')?.classList.add('hidden');
-  document.getElementById('langToggle')?.classList.add('hidden');
+  if (!hostMode && !currentCtx.theme && !currentCtx.locale) return;
+  if (hostMode) {
+    if (rootEl) rootEl.dataset.fileuniPlugin = '1';
+    byId('themeToggle')?.classList.add('hidden');
+    byId('langToggle')?.classList.add('hidden');
+  }
+  if (currentCtx.apiBase || currentCtx.theme || currentCtx.locale) {
+    applyHostContext(currentCtx.theme, currentCtx.locale);
+    return;
+  }
   const query = new URLSearchParams(globalThis.location.search);
   applyHostContext(query.get('fileuni_theme'), query.get('fileuni_locale'));
-  globalThis.addEventListener('message', (event: MessageEvent) => {
+  const onMessage = (event: MessageEvent) => {
     if (event.origin !== globalThis.location.origin) return;
     const data = event.data as { type?: unknown; theme?: unknown; locale?: unknown } | null;
     if (!data || data.type !== 'fileuni:host-context') return;
     applyHostContext(data.theme, data.locale);
-  });
+  };
+  globalThis.addEventListener('message', onMessage);
+  cleanups.push(() => globalThis.removeEventListener('message', onMessage));
   globalThis.parent?.postMessage({ type: 'fileuni:host-context-request' }, globalThis.location.origin);
 };
 
@@ -724,8 +751,8 @@ const initTheme = () => {
   const savedTheme = loadJson<'auto' | 'dark' | 'light'>('ikb_theme', 'auto');
   applyTheme(hostTheme ?? savedTheme);
   
-  document.getElementById('themeToggle')?.addEventListener('click', () => {
-    const current = document.documentElement.dataset.theme as 'auto' | 'dark' | 'light' || 'auto';
+  byId('themeToggle')?.addEventListener('click', () => {
+    const current = (rootEl?.dataset.theme as 'auto' | 'dark' | 'light') || 'auto';
     const next = current === 'dark' ? 'light' : current === 'light' ? 'auto' : 'dark';
     applyTheme(next);
     showToast(next === 'auto' ? t('toast.switch_theme_auto') : next === 'dark' ? t('toast.switch_theme_dark') : t('toast.switch_theme_light'));
@@ -736,12 +763,13 @@ const initTheme = () => {
   if (window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
-      const mode = (document.documentElement.dataset.theme as 'auto' | 'dark' | 'light') || 'auto';
+      const mode = (rootEl?.dataset.theme as 'auto' | 'dark' | 'light') || 'auto';
       if (mode === 'auto') applyTheme('auto');
     };
     // Safari < 14
     if (typeof mq.addEventListener === 'function') {
       mq.addEventListener('change', onChange);
+      cleanups.push(() => mq.removeEventListener('change', onChange));
     } else {
       // Avoid deprecated type warnings by using a narrowed, non-deprecated signature.
       // 通过自定义签名规避 TS 的 deprecated 警告。
@@ -752,16 +780,21 @@ const initTheme = () => {
 };
 
 const applyTheme = (mode: 'auto' | 'dark' | 'light') => {
-  const root = document.documentElement;
-  root.dataset.theme = mode;
-  saveJson('ikb_theme', mode);
-  
+  if (!rootEl) return;
+  rootEl.dataset.theme = mode;
+  if (!hostMode && !hostTheme) saveJson('ikb_theme', mode);
+
   const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const useDark = mode === 'dark' || (mode === 'auto' && prefersDark);
-  
-  root.classList.toggle('dark', useDark);
-  root.classList.toggle('light', mode === 'light');
-  const btn = document.getElementById('themeToggle') as HTMLButtonElement | null;
+
+  rootEl.classList.toggle('dark', useDark);
+  rootEl.classList.toggle('light', mode === 'light');
+  if (standaloneMode) {
+    document.documentElement.dataset.theme = mode;
+    document.documentElement.classList.toggle('dark', useDark);
+    document.documentElement.classList.toggle('light', mode === 'light');
+  }
+  const btn = byId('themeToggle') as HTMLButtonElement | null;
   if (btn) {
     const label =
       mode === 'auto'
@@ -779,7 +812,7 @@ const applyTheme = (mode: 'auto' | 'dark' | 'light') => {
 // 日志系统
 // ============================================
 const appendLog = (line: string) => {
-  const container = document.getElementById('logContainer');
+  const container = byId('logContainer');
   if (!container) return;
   
   // 解析日志级别并添加颜色
@@ -820,7 +853,7 @@ const appendLog = (line: string) => {
 };
 
 const clearLogs = () => {
-  const container = document.getElementById('logContainer');
+  const container = byId('logContainer');
   if (!container) return;
   container.innerHTML = `<div class="text-gray-300 italic" data-i18n="logs.waiting">${t('logs.waiting')}</div>`;
 };
@@ -876,14 +909,14 @@ const updateStatus = async () => {
   try {
     const st = await bridge.runtimeStatus();
     statusConnected = true;
-    document.getElementById('btnReconnect')?.classList.add('hidden');
+    byId('btnReconnect')?.classList.add('hidden');
     state.isRunning = st.running;
     state.isCronRunning = st.cron_running;
     state.lastRuntimeStatus = st;
     
-    const badge = document.getElementById('statusBadge');
-    const mainStatus = document.getElementById('mainStatus');
-    const subStatus = document.getElementById('subStatus');
+    const badge = byId('statusBadge');
+    const mainStatus = byId('mainStatus');
+    const subStatus = byId('subStatus');
     
     if (!badge || !mainStatus || !subStatus) return;
     
@@ -922,10 +955,10 @@ const updateStatus = async () => {
   } catch (e) {
     statusConnected = false;
     state.lastRuntimeStatus = null;
-    document.getElementById('btnReconnect')?.classList.remove('hidden');
-    const badge = document.getElementById('statusBadge');
-    const mainStatus = document.getElementById('mainStatus');
-    const subStatus = document.getElementById('subStatus');
+    byId('btnReconnect')?.classList.remove('hidden');
+    const badge = byId('statusBadge');
+    const mainStatus = byId('mainStatus');
+    const subStatus = byId('subStatus');
     
     if (badge) {
       badge.className = 'px-3 py-1 rounded-full text-xs font-semibold status-pending flex items-center gap-1.5';
@@ -938,8 +971,8 @@ const updateStatus = async () => {
 };
 
 const updateCronButton = () => {
-  const stopBtn = document.getElementById('btnStopAction') as HTMLButtonElement | null;
-  const runBtn = document.getElementById('btnRunAction') as HTMLButtonElement | null;
+  const stopBtn = byId('btnStopAction') as HTMLButtonElement | null;
+  const runBtn = byId('btnRunAction') as HTMLButtonElement | null;
   if (stopBtn) {
     stopBtn.remove();
   }
@@ -976,9 +1009,9 @@ const updateCronButton = () => {
 };
 
 const setRunningPreview = (text: string) => {
-  const badge = document.getElementById('statusBadge');
-  const mainStatus = document.getElementById('mainStatus');
-  const subStatus = document.getElementById('subStatus');
+  const badge = byId('statusBadge');
+  const mainStatus = byId('mainStatus');
+  const subStatus = byId('subStatus');
 
   if (badge) {
     badge.className = 'px-3 py-1 rounded-full text-xs font-semibold status-running flex items-center gap-1.5';
@@ -989,7 +1022,7 @@ const setRunningPreview = (text: string) => {
 };
 
 const updateRunModeUI = () => {
-  document.querySelectorAll('.run-mode-chip').forEach((chip) => {
+  qsa('.run-mode-chip').forEach((chip) => {
     const active = chip.getAttribute('data-run-mode') === state.selectedRunMode;
     chip.classList.toggle('active', active);
     chip.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -997,16 +1030,16 @@ const updateRunModeUI = () => {
 
   const showCron = state.selectedRunMode === 'cron' || state.selectedRunMode === 'cronAft';
   const showClean = state.selectedRunMode === 'clean';
-  document.getElementById('cronSection')?.classList.toggle('hidden', !showCron);
-  document.getElementById('cleanSection')?.classList.toggle('hidden', !showClean);
+  byId('cronSection')?.classList.toggle('hidden', !showCron);
+  byId('cleanSection')?.classList.toggle('hidden', !showClean);
 
-  const runAction = document.getElementById('btnRunAction');
+  const runAction = byId('btnRunAction');
   if (runAction) updateCronButton();
 };
 
 const initMainTabs = () => {
-  const tabs = document.querySelectorAll<HTMLElement>('.main-tab');
-  const panels = document.querySelectorAll<HTMLElement>('.tab-panel');
+  const tabs = qsa<HTMLElement>('.main-tab');
+  const panels = qsa<HTMLElement>('.tab-panel');
 
   const apply = (tabName: string, activeTab?: HTMLElement) => {
     tabs.forEach((item) => {
@@ -1021,14 +1054,14 @@ const initMainTabs = () => {
     });
   };
 
-  const initialTab = (document.querySelector('.main-tab.active') as HTMLElement | null) || tabs[0] || undefined;
+  const initialTab = (qs('.main-tab.active') as HTMLElement | null) || tabs[0] || undefined;
   const initialName = initialTab?.dataset.tab || 'runtime';
   apply(initialName, initialTab);
 
   tabs.forEach((tab) => {
     tab.addEventListener('click', () => {
       const tabName = tab.dataset.tab || 'runtime';
-      const currentActive = document.querySelector('.main-tab.active') as HTMLElement | null;
+      const currentActive = qs('.main-tab.active') as HTMLElement | null;
       const currentName = currentActive?.dataset.tab;
       if (currentName === 'config' && state.selectedConfigTab === 'raw') {
         if (!applyRawEditorToState()) return;
@@ -1039,7 +1072,7 @@ const initMainTabs = () => {
 };
 
 const applyRawEditorToState = () => {
-  const hint = document.getElementById('rawEditorHint');
+  const hint = byId('rawEditorHint');
   if (!getRawEditorTextarea()) return true;
 
   try {
@@ -1058,10 +1091,10 @@ const applyRawEditorToState = () => {
 };
 
 const updateConfigSubTabUI = () => {
-  document.querySelectorAll<HTMLElement>('.config-sub-tab').forEach((tab) => {
+  qsa<HTMLElement>('.config-sub-tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.configTab === state.selectedConfigTab);
   });
-  document.querySelectorAll<HTMLElement>('.config-sub-panel').forEach((panel) => {
+  qsa<HTMLElement>('.config-sub-panel').forEach((panel) => {
     panel.classList.toggle('hidden', panel.dataset.configPanel !== state.selectedConfigTab);
   });
   if (state.selectedConfigTab === 'raw') {
@@ -1070,7 +1103,7 @@ const updateConfigSubTabUI = () => {
 };
 
 const initConfigSubTabs = () => {
-  document.querySelectorAll<HTMLElement>('.config-sub-tab').forEach((tab) => {
+  qsa<HTMLElement>('.config-sub-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       const nextTab = (tab.dataset.configTab as 'visual' | 'raw') || 'visual';
       if (nextTab === state.selectedConfigTab) return;
@@ -1085,7 +1118,7 @@ const initConfigSubTabs = () => {
 };
 
 const initRunModeSelection = () => {
-  document.querySelectorAll('.run-mode-chip').forEach((chip) => {
+  qsa('.run-mode-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       if (state.isRunning || state.isCronRunning) {
         showToast(t('toast.need_stop_first'));
@@ -1106,7 +1139,7 @@ const initRunModeSelection = () => {
 // 模块选择
 // ============================================
 const updateModuleUI = () => {
-  const grid = document.getElementById('moduleGrid');
+  const grid = byId('moduleGrid');
   if (!grid) return;
   grid.querySelectorAll('.module-chip').forEach((c) => {
     const active = c.getAttribute('data-module') === state.selectedModule;
@@ -1116,7 +1149,7 @@ const updateModuleUI = () => {
 };
 
 const initModuleSelection = () => {
-  const grid = document.getElementById('moduleGrid');
+  const grid = byId('moduleGrid');
   if (!grid) return;
   
   grid.querySelectorAll('.module-chip').forEach(chip => {
@@ -1140,24 +1173,24 @@ const initModuleSelection = () => {
 // 快速操作
 // ============================================
 const initQuickActions = () => {
-  document.getElementById('btnReconnect')?.addEventListener('click', async () => {
-    const btn = document.getElementById('btnReconnect') as HTMLButtonElement | null;
+  byId('btnReconnect')?.addEventListener('click', async () => {
+    const btn = byId('btnReconnect') as HTMLButtonElement | null;
     if (btn) { btn.disabled = true; btn.textContent = tt('remote.btn_loading'); }
     await updateStatus();
     if (btn) { btn.disabled = false; btn.textContent = tt('status.reconnect'); }
     if (!statusConnected) showToast(tt('status.sub.disconnected'), 3600);
   });
 
-  document.getElementById('btnRunAction')?.addEventListener('click', async () => {
+  byId('btnRunAction')?.addEventListener('click', async () => {
     if (runActionInFlight) return;
-    const runBtn = document.getElementById('btnRunAction') as HTMLButtonElement | null;
+    const runBtn = byId('btnRunAction') as HTMLButtonElement | null;
     const action = runBtn?.dataset.action || 'run';
     if (action === 'stop' && !state.isCronRunning && !window.confirm(tt('confirm.stop_task'))) return;
     if (action === 'run' && state.selectedRunMode === 'clean') {
-      const cleanTag = (document.getElementById('cleanTagInput') as HTMLInputElement | null)?.value.trim() || '';
+      const cleanTag = (byId('cleanTagInput') as HTMLInputElement | null)?.value.trim() || '';
       if (!cleanTag) {
         showToast(t('toast.clean_requires_tag'), 3600);
-        document.getElementById('cleanTagInput')?.focus();
+        byId('cleanTagInput')?.focus();
         return;
       }
       const msg = cleanTag === 'cleanAll' ? tt('confirm.clean_all') : tt('confirm.clean_one', { tag: cleanTag });
@@ -1184,7 +1217,7 @@ const initQuickActions = () => {
       }
 
       if (state.selectedRunMode === 'clean') {
-        const cleanTag = (document.getElementById('cleanTagInput') as HTMLInputElement | null)?.value.trim() || '';
+        const cleanTag = (byId('cleanTagInput') as HTMLInputElement | null)?.value.trim() || '';
         showToast(t('toast.clean_running'));
         await bridge.runtimeClean(cleanTag);
         showToast(tt('toast.clean_done'));
@@ -1206,7 +1239,7 @@ const initQuickActions = () => {
         return;
       }
 
-      const expr = (document.getElementById('cronInput') as HTMLInputElement | null)?.value || state.cfg.cron;
+      const expr = (byId('cronInput') as HTMLInputElement | null)?.value || state.cfg.cron;
       if (!expr.trim()) {
         showToast(tt('toast.cron_required'));
         return;
@@ -1238,7 +1271,7 @@ const initQuickActions = () => {
     }
   });
 
-  document.getElementById('btnClearLogs')?.addEventListener('click', () => {
+  byId('btnClearLogs')?.addEventListener('click', () => {
     clearLogs();
     showToast(t('toast.logs_cleared'));
   });
@@ -1256,13 +1289,13 @@ const syncProxyModeUi = () => {
   const showHttp = mode === 'custom' || mode === 'smart';
   const showGh = mode === 'smart';
 
-  const httpWrap = document.getElementById('cfgHttpProxySection');
+  const httpWrap = byId('cfgHttpProxySection');
   if (httpWrap) httpWrap.classList.toggle('hidden', !showHttp);
-  const ghWrap = document.getElementById('cfgGhProxySection');
+  const ghWrap = byId('cfgGhProxySection');
   if (ghWrap) ghWrap.classList.toggle('hidden', !showGh);
 
   const setInputEnabled = (id: string, enabled: boolean) => {
-    const el = document.getElementById(id) as HTMLInputElement | null;
+    const el = byId(id) as HTMLInputElement | null;
     if (!el) return;
     el.disabled = !enabled;
     el.classList.toggle('opacity-60', !enabled);
@@ -1277,10 +1310,10 @@ const syncProxyModeUi = () => {
 };
 
 const initBasicConfigAccordion = () => {
-  const btn = document.getElementById('btnToggleBasicConfig') as HTMLButtonElement | null;
-  const panel = document.getElementById('basicConfigAccordionPanel');
-  const label = document.getElementById('basicConfigToggleLabel');
-  const icon = document.getElementById('basicConfigToggleIcon');
+  const btn = byId('btnToggleBasicConfig') as HTMLButtonElement | null;
+  const panel = byId('basicConfigAccordionPanel');
+  const label = byId('basicConfigToggleLabel');
+  const icon = byId('basicConfigToggleIcon');
   if (!btn || !panel) return;
 
   // 默认折叠，不持久化展开状态。
@@ -1329,13 +1362,13 @@ const initConfigModal = () => {
   // 首次渲染时根据当前模式同步代理相关字段显示。
   syncProxyModeUi();
 
-  document.getElementById('btnTestIkuaiLogin')?.addEventListener('click', async () => {
-    const url = (document.getElementById('cfgIkuaiUrl') as HTMLInputElement | null)?.value.trim() || '';
-    const user = (document.getElementById('cfgUser') as HTMLInputElement | null)?.value.trim() || '';
-    const pass = (document.getElementById('cfgPass') as HTMLInputElement | null)?.value || '';
-    const ignoreCert = (document.getElementById('cfgIkuaiIgnoreCert') as HTMLInputElement | null)?.checked || false;
-    const hint = document.getElementById('ikuaiTestHint');
-    const btn = document.getElementById('btnTestIkuaiLogin') as HTMLButtonElement | null;
+  byId('btnTestIkuaiLogin')?.addEventListener('click', async () => {
+    const url = (byId('cfgIkuaiUrl') as HTMLInputElement | null)?.value.trim() || '';
+    const user = (byId('cfgUser') as HTMLInputElement | null)?.value.trim() || '';
+    const pass = (byId('cfgPass') as HTMLInputElement | null)?.value || '';
+    const ignoreCert = (byId('cfgIkuaiIgnoreCert') as HTMLInputElement | null)?.checked || false;
+    const hint = byId('ikuaiTestHint');
+    const btn = byId('btnTestIkuaiLogin') as HTMLButtonElement | null;
 
     if (!url || !user || !pass) {
       showToast(tt('toast.ikuai_fill_required'), 2600);
@@ -1369,46 +1402,46 @@ const initConfigModal = () => {
     }
   });
 
-  document.getElementById('btnOpenRemoteConfig')?.addEventListener('click', () => {
+  byId('btnOpenRemoteConfig')?.addEventListener('click', () => {
     setRemoteTemplateTip(configMissingDetected ? tt('remote.template_tip.missing') : null);
-    const hint = document.getElementById('remoteHint');
+    const hint = byId('remoteHint');
     if (hint) hint.textContent = '';
     captureRemoteInitialUrl();
     openModal('remoteConfigModal');
   });
-  document.getElementById('btnCloseRemoteConfig')?.addEventListener('click', () => {
+  byId('btnCloseRemoteConfig')?.addEventListener('click', () => {
     closeModal('remoteConfigModal');
   });
-  document.getElementById('remoteConfigBackdrop')?.addEventListener('click', () => {
+  byId('remoteConfigBackdrop')?.addEventListener('click', () => {
     closeModal('remoteConfigModal');
   });
 
-  document.getElementById('btnLoadRemote')?.addEventListener('click', loadRemoteConfig);
-  document.getElementById('btnCloseRuleEditor')?.addEventListener('click', () => closeModal('ruleEditorModal'));
-  document.getElementById('btnCancelRuleEditor')?.addEventListener('click', () => closeModal('ruleEditorModal'));
-  document.getElementById('ruleEditorBackdrop')?.addEventListener('click', () => closeModal('ruleEditorModal'));
-  document.getElementById('btnResetRemote')?.addEventListener('click', () => {
+  byId('btnLoadRemote')?.addEventListener('click', loadRemoteConfig);
+  byId('btnCloseRuleEditor')?.addEventListener('click', () => closeModal('ruleEditorModal'));
+  byId('btnCancelRuleEditor')?.addEventListener('click', () => closeModal('ruleEditorModal'));
+  byId('ruleEditorBackdrop')?.addEventListener('click', () => closeModal('ruleEditorModal'));
+  byId('btnResetRemote')?.addEventListener('click', () => {
     const input = getRemoteUrlInput();
     if (input) input.value = remoteInitialUrl;
     syncRemoteResetButton();
     showToast(tt('toast.remote_reset'));
   });
-  document.getElementById('btnUseDefaultConfig')?.addEventListener('click', () => {
+  byId('btnUseDefaultConfig')?.addEventListener('click', () => {
     void useEmbeddedDefaultConfig();
   });
-  document.getElementById('btnRemoteGhProxyCom')?.addEventListener('click', () => {
+  byId('btnRemoteGhProxyCom')?.addEventListener('click', () => {
     applyRemoteGhProxyPrefix('https://gh-proxy.com/');
   });
-  document.getElementById('btnRemoteGhProxyNet')?.addEventListener('click', () => {
+  byId('btnRemoteGhProxyNet')?.addEventListener('click', () => {
     applyRemoteGhProxyPrefix('https://ghproxy.net/');
   });
-  document.getElementById('btnRemoteGhXmly')?.addEventListener('click', () => {
+  byId('btnRemoteGhXmly')?.addEventListener('click', () => {
     applyRemoteGhProxyPrefix('https://gh.xmly.dev/');
   });
-  document.getElementById('btnRemoteGhProxySearch')?.addEventListener('click', openRemoteGhProxySearch);
-  document.getElementById('remoteUrl')?.addEventListener('input', syncRemoteResetButton);
+  byId('btnRemoteGhProxySearch')?.addEventListener('click', openRemoteGhProxySearch);
+  byId('remoteUrl')?.addEventListener('input', syncRemoteResetButton);
 
-  document.getElementById('btnSaveConfig')?.addEventListener('click', () => saveConfig());
+  byId('btnSaveConfig')?.addEventListener('click', () => saveConfig());
 
   const liveSyncIds = [
     'cfgIkuaiUrl',
@@ -1432,20 +1465,20 @@ const initConfigModal = () => {
   ];
 
   liveSyncIds.forEach((id) => {
-    document.getElementById(id)?.addEventListener('input', () => {
+    byId(id)?.addEventListener('input', () => {
       commitBasicConfigToRawYaml();
     });
   });
 
   ['cfgWebEnable', 'cfgIkuaiIgnoreCert'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('change', () => {
+    byId(id)?.addEventListener('change', () => {
       commitBasicConfigToRawYaml();
     });
   });
 
   // select fields
   ['cfgProxyMode'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('change', () => {
+    byId(id)?.addEventListener('change', () => {
       commitBasicConfigToRawYaml();
 
       if (id === 'cfgProxyMode') {
@@ -1453,7 +1486,7 @@ const initConfigModal = () => {
 
         // custom 模式下若 url 为空则自动填入默认值。
         // In custom mode, fill default url if empty.
-        const urlEl = document.getElementById('cfgProxyUrl') as HTMLInputElement | null;
+        const urlEl = byId('cfgProxyUrl') as HTMLInputElement | null;
         const mode = state.cfg.proxy.mode;
         if (urlEl && mode === 'custom' && !urlEl.value.trim() && state.cfg.proxy.url.trim()) {
           urlEl.value = state.cfg.proxy.url.trim();
@@ -1462,19 +1495,19 @@ const initConfigModal = () => {
     });
   });
 
-  document.getElementById('addCustomIsp')?.addEventListener('click', () => {
+  byId('addCustomIsp')?.addEventListener('click', () => {
     openRuleEditor('customIsp', -1, false);
   });
-  document.getElementById('addIpGroup')?.addEventListener('click', () => {
+  byId('addIpGroup')?.addEventListener('click', () => {
     openRuleEditor('ipGroup', -1, false);
   });
-  document.getElementById('addIpv6Group')?.addEventListener('click', () => {
+  byId('addIpv6Group')?.addEventListener('click', () => {
     openRuleEditor('ipv6Group', -1, false);
   });
-  document.getElementById('addStreamDomain')?.addEventListener('click', () => {
+  byId('addStreamDomain')?.addEventListener('click', () => {
     openRuleEditor('streamDomain', -1, false);
   });
-  document.getElementById('addStreamIpPort')?.addEventListener('click', () => {
+  byId('addStreamIpPort')?.addEventListener('click', () => {
     openRuleEditor('streamIpPort', -1, false);
   });
 };
@@ -1482,12 +1515,12 @@ const initConfigModal = () => {
 const bindConfigFields = () => {
   // 基础字段
   const setValue = (id: string, value: string) => {
-    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    const el = byId(id) as HTMLInputElement | HTMLSelectElement | null;
     if (el) el.value = value;
   };
   
   setValue('cfgIkuaiUrl', state.cfg.ikuaiUrl);
-  const ignoreCertEl = document.getElementById('cfgIkuaiIgnoreCert') as HTMLInputElement;
+  const ignoreCertEl = byId('cfgIkuaiIgnoreCert') as HTMLInputElement;
   if (ignoreCertEl) ignoreCertEl.checked = state.cfg.ikuaiUrlIgnoreCert;
   setValue('cfgUser', state.cfg.username);
   setValue('cfgPass', state.cfg.password);
@@ -1504,7 +1537,7 @@ const bindConfigFields = () => {
   syncProxyModeUi();
   
   // WebUI
-  const webEnable = document.getElementById('cfgWebEnable') as HTMLInputElement;
+  const webEnable = byId('cfgWebEnable') as HTMLInputElement;
   if (webEnable) webEnable.checked = state.cfg.webui.enable;
   setValue('cfgWebPort', state.cfg.webui.port);
   setValue('cfgWebCdn', state.cfg.webui.cdnPrefix);
@@ -1536,12 +1569,12 @@ const bindConfigFields = () => {
 
 const syncConfigFromInputs = () => {
   const getValue = (id: string) => {
-    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    const el = byId(id) as HTMLInputElement | HTMLSelectElement | null;
     return el?.value || '';
   };
   
   state.cfg.ikuaiUrl = getValue('cfgIkuaiUrl');
-  const ignoreCertCheckbox = document.getElementById('cfgIkuaiIgnoreCert') as HTMLInputElement;
+  const ignoreCertCheckbox = byId('cfgIkuaiIgnoreCert') as HTMLInputElement;
   state.cfg.ikuaiUrlIgnoreCert = ignoreCertCheckbox?.checked || false;
   state.cfg.username = getValue('cfgUser');
   state.cfg.password = getValue('cfgPass');
@@ -1558,7 +1591,7 @@ const syncConfigFromInputs = () => {
   state.cfg.addWait = getValue('cfgAddWait');
   state.cfg.cron = getValue('cfgCronInline') || state.cfg.cron;
   
-  const webEnable = document.getElementById('cfgWebEnable') as HTMLInputElement;
+  const webEnable = byId('cfgWebEnable') as HTMLInputElement;
   state.cfg.webui.enable = webEnable?.checked || false;
   state.cfg.webui.port = getValue('cfgWebPort');
   state.cfg.webui.cdnPrefix = getValue('cfgWebCdn');
@@ -1615,7 +1648,7 @@ const saveConfig = async () => {
   }
   saveInFlight = true;
   const buttons = ['btnSaveConfig', 'btnSaveProxy']
-    .map((id) => document.getElementById(id) as HTMLButtonElement | null)
+    .map((id) => byId(id) as HTMLButtonElement | null)
     .filter((b): b is HTMLButtonElement => !!b);
   buttons.forEach((b) => { b.disabled = true; b.textContent = tt('config.saving'); });
   renderSaveHint('saving');
@@ -1637,8 +1670,8 @@ const saveConfig = async () => {
 };
 
 const loadRemoteConfig = async () => {
-  const input = document.getElementById('remoteUrl') as HTMLInputElement | null;
-  const hint = document.getElementById('remoteHint');
+  const input = byId('remoteUrl') as HTMLInputElement | null;
+  const hint = byId('remoteHint');
   const url = input?.value.trim() || '';
 
   if (!url) {
@@ -1648,7 +1681,7 @@ const loadRemoteConfig = async () => {
   }
   if (!window.confirm(tt(configDirty ? 'confirm.overwrite_dirty' : 'confirm.load_remote'))) return;
 
-  const btn = document.getElementById('btnLoadRemote') as HTMLButtonElement | null;
+  const btn = byId('btnLoadRemote') as HTMLButtonElement | null;
   if (btn) { btn.disabled = true; btn.textContent = tt('remote.btn_loading'); }
   if (hint) hint.textContent = tt('remote.hint.loading');
 
@@ -1988,11 +2021,11 @@ const openRuleEditor = (listKey: RuleListKey, index: number, readonly: boolean) 
   state.ruleEditor = { listKey, index };
   const meta = RULE_LIST_META[listKey];
 
-  const title = document.getElementById('ruleEditorTitle');
-  const subtitle = document.getElementById('ruleEditorSubtitle');
-  const form = document.getElementById('ruleEditorForm');
-  const saveBtn = document.getElementById('btnSaveRuleEditor') as HTMLButtonElement | null;
-  const delBtn = document.getElementById('btnDeleteRuleFromModal') as HTMLButtonElement | null;
+  const title = byId('ruleEditorTitle');
+  const subtitle = byId('ruleEditorSubtitle');
+  const form = byId('ruleEditorForm');
+  const saveBtn = byId('btnSaveRuleEditor') as HTMLButtonElement | null;
+  const delBtn = byId('btnDeleteRuleFromModal') as HTMLButtonElement | null;
 
   if (!form) return;
   if (title) title.textContent = readonly ? tt('rule.editor.title.view', { title: meta.title }) : index >= 0 ? tt('rule.editor.title.edit', { title: meta.title }) : tt('rule.editor.title.create', { title: meta.title });
@@ -2138,14 +2171,14 @@ const openRuleEditor = (listKey: RuleListKey, index: number, readonly: boolean) 
 const openRawEditor = () => {
   const value = state.rawYaml || yamlDump(toBackendPayload(state.cfg));
   setRawEditorValue(value);
-  const hint = document.getElementById('rawEditorHint');
+  const hint = byId('rawEditorHint');
   if (hint) {
     hint.textContent = tt('raw.hint.validate');
   }
 };
 
 const renderCustomIspList = () => {
-  const container = document.getElementById('listCustomIsp');
+  const container = byId('listCustomIsp');
   if (!container) return;
   
   container.innerHTML = '';
@@ -2157,7 +2190,7 @@ const renderCustomIspList = () => {
 };
 
 const renderIpGroupList = () => {
-  const container = document.getElementById('listIpGroup');
+  const container = byId('listIpGroup');
   if (!container) return;
   
   container.innerHTML = '';
@@ -2170,7 +2203,7 @@ const renderIpGroupList = () => {
 };
 
 const renderIpv6GroupList = () => {
-  const container = document.getElementById('listIpv6Group');
+  const container = byId('listIpv6Group');
   if (!container) return;
   
   container.innerHTML = '';
@@ -2183,7 +2216,7 @@ const renderIpv6GroupList = () => {
 };
 
 const renderStreamDomainList = () => {
-  const container = document.getElementById('listStreamDomain');
+  const container = byId('listStreamDomain');
   if (!container) return;
   
   container.innerHTML = '';
@@ -2196,7 +2229,7 @@ const renderStreamDomainList = () => {
 };
 
 const renderStreamIpPortList = () => {
-  const container = document.getElementById('listStreamIpPort');
+  const container = byId('listStreamIpPort');
   if (!container) return;
   
   container.innerHTML = '';
@@ -2214,20 +2247,20 @@ const renderStreamIpPortList = () => {
 const initCmdModal = () => {
   // 命令参数变化时重新渲染
   ['cmdRunMode', 'cmdModule', 'cmdConfigPath', 'cmdExportPath', 'cmdCleanTag'].forEach(id => {
-    document.getElementById(id)?.addEventListener('change', () => {
+    byId(id)?.addEventListener('change', () => {
       renderCmd();
       persistCmdSettings();
     });
-    document.getElementById(id)?.addEventListener('input', () => {
+    byId(id)?.addEventListener('input', () => {
       renderCmd();
       persistCmdSettings();
     });
   });
   
   // 随机后缀切换
-  document.querySelectorAll('.cmd-toggle').forEach(btn => {
+  qsa('.cmd-toggle').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.cmd-toggle').forEach((b) => {
+      qsa('.cmd-toggle').forEach((b) => {
         b.classList.remove('active');
       });
       btn.classList.add('active');
@@ -2237,8 +2270,8 @@ const initCmdModal = () => {
   });
   
   // 复制命令
-  document.getElementById('btnCopyCmd')?.addEventListener('click', async () => {
-    const cmd = document.getElementById('cmdOut')?.textContent || '';
+  byId('btnCopyCmd')?.addEventListener('click', async () => {
+    const cmd = byId('cmdOut')?.textContent || '';
     try {
       await navigator.clipboard.writeText(cmd);
       showToast(tt('toast.cmd_copied'));
@@ -2249,7 +2282,7 @@ const initCmdModal = () => {
   });
   
   // 保存预设
-  document.getElementById('btnSavePreset')?.addEventListener('click', savePreset);
+  byId('btnSavePreset')?.addEventListener('click', savePreset);
   
   restoreCmdSettings();
   renderCmd();
@@ -2258,7 +2291,7 @@ const initCmdModal = () => {
 
 const renderCmd = () => {
   const getValue = (id: string) => {
-    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+    const el = byId(id) as HTMLInputElement | HTMLSelectElement;
     return el?.value || '';
   };
   
@@ -2268,7 +2301,7 @@ const renderCmd = () => {
   const exportPath = getValue('cmdExportPath') || '/tmp';
   const cleanTag = getValue('cmdCleanTag');
   
-  const randBtn = document.querySelector('.cmd-toggle.active');
+  const randBtn = qs('.cmd-toggle.active');
   const rand = randBtn?.getAttribute('data-value') || '1';
   
   const parts = ['./ikuai-bypass', '-r', runMode, '-c', configPath];
@@ -2297,17 +2330,17 @@ const renderCmd = () => {
     parts.push('-isIpGroupNameAddRandomSuff', rand);
   }
   
-  const cmdOut = document.getElementById('cmdOut');
+  const cmdOut = byId('cmdOut');
   if (cmdOut) cmdOut.textContent = parts.join(' ');
 };
 
 const persistCmdSettings = () => {
   const getValue = (id: string) => {
-    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+    const el = byId(id) as HTMLInputElement | HTMLSelectElement;
     return el?.value || '';
   };
   
-  const randBtn = document.querySelector('.cmd-toggle.active');
+  const randBtn = qs('.cmd-toggle.active');
   
   saveJson('ikb_cmd', {
     runMode: getValue('cmdRunMode'),
@@ -2322,7 +2355,7 @@ const restoreCmdSettings = () => {
   const saved = loadJson('ikb_cmd', { runMode: 'cron', module: 'ispdomain', exportPath: '/tmp', cleanTag: 'cleanAll', randomSuff: '1' });
   
   const setValue = (id: string, value: string) => {
-    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+    const el = byId(id) as HTMLInputElement | HTMLSelectElement;
     if (el) el.value = value;
   };
   
@@ -2333,7 +2366,7 @@ const restoreCmdSettings = () => {
   setValue('cmdExportPath', saved.exportPath || '/tmp');
   setValue('cmdCleanTag', saved.cleanTag);
   
-  document.querySelectorAll('.cmd-toggle').forEach(btn => {
+  qsa('.cmd-toggle').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-value') === saved.randomSuff);
   });
 };
@@ -2360,11 +2393,11 @@ const savePreset = async () => {
   if (!name) return;
   
   const getValue = (id: string) => {
-    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+    const el = byId(id) as HTMLInputElement | HTMLSelectElement;
     return el?.value || '';
   };
   
-  const randBtn = document.querySelector('.cmd-toggle.active');
+  const randBtn = qs('.cmd-toggle.active');
   
   presets.push({
     name,
@@ -2383,7 +2416,7 @@ const savePreset = async () => {
 };
 
 const renderPresets = () => {
-  const container = document.getElementById('presetList');
+  const container = byId('presetList');
   if (!container) return;
   
   const presets: CmdPreset[] = loadJson('ikb_cmd_presets', []);
@@ -2407,7 +2440,7 @@ const renderPresets = () => {
     
     div.querySelector('[data-load]')?.addEventListener('click', () => {
       const setValue = (id: string, value: string) => {
-        const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+        const el = byId(id) as HTMLInputElement | HTMLSelectElement;
         if (el) el.value = value;
       };
       
@@ -2416,7 +2449,7 @@ const renderPresets = () => {
       setValue('cmdExportPath', preset.data.exportPath || '/tmp');
       setValue('cmdCleanTag', preset.data.cleanTag);
       
-      document.querySelectorAll('.cmd-toggle').forEach(btn => {
+      qsa('.cmd-toggle').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-value') === preset.data.randomSuff);
       });
       
@@ -2456,11 +2489,11 @@ const loadBackend = async () => {
     renderCmd();
     
     // 更新配置路径显示
-    const cmdConfigPath = document.getElementById('cmdConfigPath') as HTMLInputElement;
+    const cmdConfigPath = byId('cmdConfigPath') as HTMLInputElement;
     if (cmdConfigPath) cmdConfigPath.value = state.confPath || './config.yml';
     
     // 更新副标题
-    const subtitle = document.getElementById('subtitle');
+    const subtitle = byId('subtitle');
     if (subtitle) subtitle.textContent = (await bridge.isTauriReady()) ? tt('about.runtime.tauri') : tt('about.runtime.web');
 
     // 配置文件缺失/为空时，提示用户通过远程载入模板初始化。
@@ -2468,7 +2501,7 @@ const loadBackend = async () => {
     if (configMissingDetected && (await bridge.isTauriReady()) && !configMissingPrompted) {
       configMissingPrompted = true;
       setRemoteTemplateTip(tt('remote.template_tip.init'));
-      const remoteUrlInput = document.getElementById('remoteUrl') as HTMLInputElement | null;
+      const remoteUrlInput = byId('remoteUrl') as HTMLInputElement | null;
       if (remoteUrlInput && !remoteUrlInput.value.trim()) {
         remoteUrlInput.value = DEFAULT_REMOTE_TEMPLATE_URL;
       }
@@ -2486,7 +2519,7 @@ const loadBackend = async () => {
 // 初始化
 // ============================================
 const initLanguageToggle = () => {
-  const btn = document.getElementById('langToggle') as HTMLButtonElement | null;
+  const btn = byId('langToggle') as HTMLButtonElement | null;
   if (!btn) return;
 
   const refresh = () => {
@@ -2508,8 +2541,8 @@ const initLanguageToggle = () => {
     updateRunModeUI();
     updateCronButton();
 
-    const accBtn = document.getElementById('btnToggleBasicConfig');
-    const accLabel = document.getElementById('basicConfigToggleLabel');
+    const accBtn = byId('btnToggleBasicConfig');
+    const accLabel = byId('basicConfigToggleLabel');
     if (accBtn && accLabel) {
       const open = accBtn.getAttribute('aria-expanded') === 'true';
       accLabel.textContent = open ? t('common.collapse') : t('common.expand');
@@ -2517,7 +2550,7 @@ const initLanguageToggle = () => {
 
     // About modal 动态字段刷新（运行环境/配置路径等）
     // Refresh dynamic fields in About modal (runtime/config path).
-    const aboutModal = document.getElementById('aboutModal');
+    const aboutModal = byId('aboutModal');
     if (aboutModal && !aboutModal.classList.contains('hidden')) {
       void syncAboutModalInfo();
     }
@@ -2558,7 +2591,7 @@ const init = async () => {
   // 启动状态更新（不依赖后端数据加载，保证 UI 始终可交互）
   // Status polling is independent — ensures UI stays interactive even if IPC fails
   updateStatus();
-  setInterval(updateStatus, 1500);
+  statusTimer = setInterval(updateStatus, 1500);
   
   // 后端数据和日志流的加载允许失败，不阻塞 UI
   // Backend data + log stream: non-blocking, UI must remain interactive on failure
@@ -2574,10 +2607,10 @@ const init = async () => {
   // Keep main title as iKuai Bypass; show dev.leiyanhui.com as subtitle.
   try {
     if (await bridge.isTauriReady()) {
-      document.title = BRAND.appTitle;
-      const h1 = document.getElementById('appTitle');
+      if (standaloneMode) document.title = BRAND.appTitle;
+      const h1 = byId('appTitle');
       if (h1) h1.textContent = BRAND.appTitle;
-      const subtitle = document.getElementById('subtitle');
+      const subtitle = byId('subtitle');
       if (subtitle) {
         subtitle.textContent = BRAND.tauriSubtitle;
         // 锁定品牌文案，避免语言切换覆盖。
@@ -2599,14 +2632,14 @@ const init = async () => {
   startLogStream();
   
   // Cron 输入同步
-  const cronInput = document.getElementById('cronInput') as HTMLInputElement;
+  const cronInput = byId('cronInput') as HTMLInputElement;
   if (cronInput && state.cfg.cron) {
     cronInput.value = state.cfg.cron;
   }
   cronInput?.addEventListener('input', () => {
     state.cfg.cron = cronInput.value;
     state.rawYaml = updateYamlPaths(state.rawYaml, [{ path: ['cron'], value: cronInput.value }]);
-    const inline = document.getElementById('cfgCronInline') as HTMLInputElement | null;
+    const inline = byId('cfgCronInline') as HTMLInputElement | null;
     if (inline) inline.value = cronInput.value;
     refreshDirty();
   });
@@ -2614,16 +2647,108 @@ const init = async () => {
     configDirty = getRawEditorValue() !== savedRawYaml;
     renderSaveHint(configDirty ? 'dirty' : 'clean');
   });
-  window.addEventListener('beforeunload', (event) => {
-    if (!configDirty) return;
-    event.preventDefault();
-  });
+  if (standaloneMode) {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!configDirty) return;
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    cleanups.push(() => window.removeEventListener('beforeunload', onBeforeUnload));
+  }
   
   console.log('iKuai Bypass App initialized');
 };
 
-// 启动应用
-init().catch((err) => {
-  console.error(err);
-  showToast(tt('toast.init_failed', { message: getErrorMessage(err) }));
-});
+export const startApp = async (el: HTMLElement, ctx: Partial<MountContext>): Promise<void> => {
+  if (rootEl) stopApp();
+  rootEl = el;
+  currentCtx = { ...ctx };
+  hostMode = !!ctx.apiBase || !!legacyPluginApiBase();
+  standaloneMode = !hostMode;
+  configureBridge({
+    apiBase: ctx.apiBase,
+    ...('authToken' in ctx ? { authToken: ctx.authToken ?? null } : {}),
+  });
+  setLanguageRoot(el);
+  try {
+    await init();
+  } catch (err) {
+    console.error(err);
+    showToast(tt('toast.init_failed', { message: getErrorMessage(err) }));
+  }
+};
+
+export const updateApp = (ctx: Partial<MountContext>): void => {
+  if (!rootEl) return;
+  const prevApiBase = currentCtx.apiBase;
+  const prevToken = currentCtx.authToken;
+  currentCtx = { ...currentCtx, ...ctx };
+  hostMode = !!currentCtx.apiBase || !!legacyPluginApiBase();
+  standaloneMode = !hostMode;
+  configureBridge({
+    apiBase: currentCtx.apiBase,
+    ...('authToken' in currentCtx ? { authToken: currentCtx.authToken ?? null } : {}),
+  });
+  if (rootEl && hostMode) rootEl.dataset.fileuniPlugin = '1';
+  applyHostContext(ctx.theme, ctx.locale);
+  if (prevApiBase !== currentCtx.apiBase || prevToken !== currentCtx.authToken) {
+    void updateStatus();
+    void loadBackend();
+    void startLogStream();
+  }
+};
+
+export const stopApp = (): void => {
+  if (statusTimer) clearInterval(statusTimer);
+  statusTimer = null;
+  if (state.streamReconnectTimer) clearTimeout(state.streamReconnectTimer);
+  state.streamReconnectTimer = null;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = null;
+  if (state.unlistenLogs) {
+    try {
+      state.unlistenLogs();
+    } catch (err) {
+      console.warn('[IKB] Failed to unlisten logs', err);
+    }
+    state.unlistenLogs = null;
+  }
+  cleanups.forEach((fn) => fn());
+  cleanups = [];
+  if (standaloneMode) {
+    document.body.style.overflow = '';
+    document.documentElement.classList.remove('dark', 'light');
+    delete document.documentElement.dataset.theme;
+  }
+  configureBridge(null);
+  setLanguageRoot(null);
+  Object.assign(state, {
+    cfg: defaultUiConfig(),
+    rawYaml: '',
+    confPath: '',
+    selectedModule: 'ispdomain',
+    selectedRunMode: 'once',
+    selectedConfigTab: 'visual',
+    isRunning: false,
+    isCronRunning: false,
+    lastRuntimeStatus: null,
+    unlistenLogs: null,
+    streamReconnectTimer: null,
+    ruleEditor: null,
+    rawEditorTextarea: null,
+  });
+  configMissingDetected = false;
+  configMissingPrompted = false;
+  remoteInitialUrl = '';
+  hostTheme = null;
+  savedRawYaml = '';
+  configDirty = false;
+  saveInFlight = false;
+  runActionInFlight = false;
+  statusConnected = false;
+  currentCtx = {};
+  hostMode = false;
+  standaloneMode = true;
+  if (rootEl) rootEl.innerHTML = '';
+  rootEl = null;
+};

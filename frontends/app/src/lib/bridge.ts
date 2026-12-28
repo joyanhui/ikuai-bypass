@@ -115,8 +115,18 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return await t.core.invoke(cmd, args || {});
 }
 
+export function fileUniPluginApiBase(): string {
+  const match = globalThis.location.pathname.match(/^\/api\/v1\/plugins\/([^/]+)\/ui(?:\/|$)/);
+  return match ? `/api/v1/plugins/${match[1]}/api` : '';
+}
+
+export function apiUrl(path: string): string {
+  const base = fileUniPluginApiBase();
+  return base && path.startsWith('/api/') ? base + path.slice(4) : path;
+}
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const r = await fetch(url, {
+  const r = await fetch(apiUrl(url), {
     ...options,
     headers: {
       'content-type': 'application/json',
@@ -141,7 +151,7 @@ export const bridge = {
 
   async getEmbeddedDefaultConfig(): Promise<string> {
     if (await isTauriReady()) return await tauriInvoke<string>('get_embedded_default_config');
-    const r = await fetch('/api/config/default', {
+    const r = await fetch(apiUrl('/api/config/default'), {
       headers: {
         'content-type': 'text/plain',
       },
@@ -286,7 +296,7 @@ export const bridge = {
       };
     }
 
-    const es = new EventSource('/api/runtime/logs/stream');
+    const es = new EventSource(apiUrl('/api/runtime/logs/stream'));
     es.onmessage = (ev) => {
       try {
         const rec = JSON.parse(ev.data) as LogRecord;
@@ -316,7 +326,7 @@ export const bridge = {
         githubProxy,
       });
     }
-    const r = await fetch('/api/remote/fetch', {
+    const r = await fetch(apiUrl('/api/remote/fetch'), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

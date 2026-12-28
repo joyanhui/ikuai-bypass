@@ -1,9 +1,9 @@
-import { bridge } from '../lib/bridge.ts';
+import { bridge, fileUniPluginApiBase } from '../lib/bridge.ts';
 import type { RuntimeStatus } from '../lib/bridge.ts';
 import { defaultUiConfig, fromBackendMeta, toBackendPayload, yamlDump, yamlParse } from '../lib/config_model.ts';
 import type { UiConfig } from '../lib/config_model.ts';
 import { loadJson, saveJson } from '../lib/storage.ts';
-import { getLanguage, initLanguage, t, toggleLanguage } from '../lib/i18n.ts';
+import { getLanguage, initLanguage, setLanguage, t, toggleLanguage } from '../lib/i18n.ts';
 import { BRAND } from '../lib/branding.ts';
 import { removeYamlSeqItem, updateYamlPaths, upsertYamlSeqItem } from '../lib/yaml_ast.ts';
 
@@ -634,9 +634,45 @@ const openRemoteGhProxySearch = () => {
 // ============================================
 // 主题管理
 // ============================================
+let hostTheme: 'dark' | 'light' | null = null;
+
+const applyHostContext = (theme: unknown, locale: unknown) => {
+  if (theme === 'dark' || theme === 'light') {
+    hostTheme = theme;
+    applyTheme(theme);
+  }
+  if (typeof locale === 'string' && locale) {
+    const next = locale.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    if (next !== getLanguage()) {
+      setLanguage(next);
+      void updateStatus();
+      updateRunModeUI();
+      updateCronButton();
+      renderPresets();
+      bindConfigFields();
+    }
+  }
+};
+
+const initHostContext = () => {
+  if (!fileUniPluginApiBase()) return;
+  document.documentElement.dataset.fileuniPlugin = '1';
+  document.getElementById('themeToggle')?.classList.add('hidden');
+  document.getElementById('langToggle')?.classList.add('hidden');
+  const query = new URLSearchParams(globalThis.location.search);
+  applyHostContext(query.get('fileuni_theme'), query.get('fileuni_locale'));
+  globalThis.addEventListener('message', (event: MessageEvent) => {
+    if (event.origin !== globalThis.location.origin) return;
+    const data = event.data as { type?: unknown; theme?: unknown; locale?: unknown } | null;
+    if (!data || data.type !== 'fileuni:host-context') return;
+    applyHostContext(data.theme, data.locale);
+  });
+  globalThis.parent?.postMessage({ type: 'fileuni:host-context-request' }, globalThis.location.origin);
+};
+
 const initTheme = () => {
   const savedTheme = loadJson<'auto' | 'dark' | 'light'>('ikb_theme', 'auto');
-  applyTheme(savedTheme);
+  applyTheme(hostTheme ?? savedTheme);
   
   document.getElementById('themeToggle')?.addEventListener('click', () => {
     const current = document.documentElement.dataset.theme as 'auto' | 'dark' | 'light' || 'auto';
@@ -2364,6 +2400,7 @@ const init = async () => {
   // 初始化语言（需早于主题/DOM 文案更新）
   initLanguage();
   initLanguageToggle();
+  initHostContext();
 
   // 初始化主题
   initTheme();

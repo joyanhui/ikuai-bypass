@@ -599,3 +599,26 @@ select {
   background-color: rgb(15, 23, 42);
   color: rgb(241, 245, 249);
 }
+
+html[data-fileuni-plugin='1'] body {
+  background: #f8fafc;
+}
+
+html[data-fileuni-plugin='1'].dark body {
+  background: #0f172a;
+}
+
+html[data-fileuni-plugin='1'] header {
+  background: rgba(248, 250, 252, 0.85);
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-fileuni-plugin='1'].dark header {
+  background: rgba(15, 23, 42, 0.85);
+  border-bottom-color: rgba(148, 163, 184, 0.16);
+}
+
+html[data-fileuni-plugin='1'] .glass-card {
+  border-radius: 1rem;
+  box-shadow: none;
+}

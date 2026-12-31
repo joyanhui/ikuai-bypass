@@ -56,7 +56,7 @@ fn print_webui_banner(port: &str, conf_path: &str, auth_user: &str) {
 }
 
 struct AppState {
-    config_path: PathBuf,
+    config_path: tokio::sync::Mutex<PathBuf>,
     config: Arc<tokio::sync::Mutex<Arc<ikb_core::config::Config>>>,
     runtime: Arc<RuntimeService>,
     cli_login: String,
@@ -70,8 +70,16 @@ struct ConfigResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct SaveRawYamlRequest {
-    yaml_text: String,
+struct SaveConfigRequest {
+    text: Option<String>,
+    format: Option<String>,
+    yaml_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ParseConfigRequest {
+    text: String,
+    format: String,
 }
 
 pub async fn start_web_server(
@@ -82,7 +90,7 @@ pub async fn start_web_server(
     port: String,
 ) -> Result<(), String> {
     let state = Arc::new(AppState {
-        config_path,
+        config_path: tokio::sync::Mutex::new(config_path),
         config,
         runtime,
         cli_login,
@@ -92,7 +100,9 @@ pub async fn start_web_server(
         .route("/api/config", get(api_config))
         .route("/api/config/default", get(api_default_config))
         .route("/api/diagnostics/report", get(api_diagnostics_report))
-        .route("/api/save-raw", post(api_save_raw_yaml))
+        .route("/api/save-raw", post(api_save_config))
+        .route("/api/save-config", post(api_save_config))
+        .route("/api/config/parse", post(api_parse_config))
         .route("/api/remote/fetch", post(api_remote_fetch))
         .route("/api/test/ikuai-login", post(api_test_ikuai_login))
         .route("/api/test/github-proxy", post(api_test_github_proxy))
@@ -130,7 +140,7 @@ pub async fn start_web_server(
         let cfg = state.config.lock().await;
         cfg.as_ref().webui.user.to_string()
     };
-    let conf_path = display_conf_path(&state.config_path);
+    let conf_path = display_conf_path(&*state.config_path.lock().await);
     print_webui_banner(&port, &conf_path, &auth_user);
     Ok(())
 }
@@ -143,7 +153,8 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Response {
 
     // Avoid holding config lock while reading config file.
     let cfg_snapshot = { Arc::clone(&*state.config.lock().await) };
-    let meta = match ikb_core::app::build_config_meta(cfg_snapshot.as_ref(), &state.config_path) {
+    let config_path = state.config_path.lock().await.clone();
+    let meta = match ikb_core::app::build_config_meta(cfg_snapshot.as_ref(), &config_path) {
         Ok(v) => v,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
@@ -175,9 +186,10 @@ async fn api_diagnostics_report(State(state): State<Arc<AppState>>) -> Response 
     let cli_login = state.cli_login.to_string();
     let st = state.runtime.status();
 
+    let config_path = state.config_path.lock().await.clone();
     let report = ikb_core::app::build_diagnostics_report(
         cfg_snapshot.as_ref(),
-        &state.config_path,
+        &config_path,
         Some(st),
         &cli_login,
     )
@@ -190,15 +202,50 @@ async fn api_diagnostics_report(State(state): State<Arc<AppState>>) -> Response 
         .into_response()
 }
 
-async fn api_save_raw_yaml(
+async fn api_parse_config(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<SaveRawYamlRequest>,
+    Json(req): Json<ParseConfigRequest>,
 ) -> Response {
-    let cfg = match ikb_core::config::Config::validate_and_save_raw_yaml(
-        &req.yaml_text,
-        &state.config_path,
-    ) {
-        Ok(cfg) => cfg,
+    let Some(format) = ikb_core::config::ConfigFormat::from_name(&req.format) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported config format: {}", req.format),
+        )
+            .into_response();
+    };
+    let config_path = state.config_path.lock().await.clone();
+    match ikb_core::app::build_config_meta_from_text(&config_path, &req.text, format) {
+        Ok(meta) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(meta),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+async fn api_save_config(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SaveConfigRequest>,
+) -> Response {
+    let (text, format_name) = match (req.text, req.yaml_text) {
+        (Some(text), _) => (text, req.format.unwrap_or_else(|| "yaml".to_string())),
+        (None, Some(yaml_text)) => (yaml_text, "yaml".to_string()),
+        (None, None) => {
+            return (StatusCode::BAD_REQUEST, "Missing config text").into_response();
+        }
+    };
+    let Some(format) = ikb_core::config::ConfigFormat::from_name(&format_name) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported config format: {}", format_name),
+        )
+            .into_response();
+    };
+    let current_path = state.config_path.lock().await.clone();
+    let saved = match ikb_core::config::save_online_config(&current_path, &text, format) {
+        Ok(saved) => saved,
         Err(e) => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -208,28 +255,33 @@ async fn api_save_raw_yaml(
         }
     };
 
-    let new_cron = cfg.cron.to_string();
-    // Only update the runtime module when the saved YAML explicitly contains a `mode` field.
-    // Otherwise keep the module chosen via CLI args (e.g. `-m ipgroup`), because
-    // Config::apply_defaults fills an empty mode with "ispdomain" which would silently
-    // override the CLI-selected module on every save.
-    // 仅当保存的 YAML 显式包含 mode 字段时才更新运行时模块，避免 apply_defaults 的
-    // 默认值 "ispdomain" 在每次保存时悄悄覆盖 CLI 启动参数指定的模块。
-    let new_module = if ikb_core::config::Config::yaml_has_explicit_mode(&req.yaml_text) {
-        cfg.module.to_string()
+    let new_cron = saved.config.cron.to_string();
+    let new_module = if saved.explicit_mode {
+        saved.config.module.to_string()
     } else {
         String::new()
     };
+    let response_body = serde_json::json!({
+        "status": "success",
+        "message": "Config saved successfully",
+        "conf_path": display_conf_path(&saved.path),
+        "conf_format": saved.format.as_str(),
+        "converted_from_lua": saved.converted_from_lua,
+    });
+    *state.config_path.lock().await = saved.path;
     {
         let mut current = state.config.lock().await;
-        *current = Arc::new(cfg);
+        *current = Arc::new(saved.config);
     }
-    state.runtime.set_defaults(Some(new_module), Some(new_cron)).await;
+    state
+        .runtime
+        .set_defaults(Some(new_module), Some(new_cron))
+        .await;
 
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/json")],
-        r#"{"status":"success","message":"Raw YAML saved successfully"}"#,
+        Json(response_body),
     )
         .into_response()
 }

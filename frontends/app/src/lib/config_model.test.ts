@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  configFormatFromPath,
   defaultUiConfig,
   fromBackendMeta,
   toBackendPayload,
@@ -196,4 +197,25 @@ describe('config_model', () => {
     ]);
   });
 
+});
+
+describe('config format', () => {
+  it('detects lua config from backend meta', () => {
+    const parsed = fromBackendMeta({
+      conf_path: '/tmp/config.lua',
+      conf_format: 'lua',
+      raw_text: 'return {}',
+      config_value: { username: 'admin', 'extra-field': 'keep-me' },
+      username: 'admin',
+    });
+    expect(parsed.confFormat).toBe('lua');
+    expect(parsed.rawText).toBe('return {}');
+    expect(parsed.configValue).toEqual({ username: 'admin', 'extra-field': 'keep-me' });
+  });
+
+  it('detects format from path', () => {
+    expect(configFormatFromPath('/tmp/config.lua')).toBe('lua');
+    expect(configFormatFromPath('/tmp/config.yml')).toBe('yaml');
+    expect(configFormatFromPath('/tmp/config.yaml')).toBe('yaml');
+  });
 });

@@ -31,7 +31,7 @@ stream-domain:
     url: https://example.com
 "#;
 
-    let mut cfg: Config = match serde_yaml::from_str(yaml) {
+    let mut cfg: Config = match serde_norway::from_str(yaml) {
         Ok(v) => v,
         Err(e) => panic!("parse failed: {}", e),
     };

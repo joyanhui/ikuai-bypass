@@ -257,10 +257,23 @@ const ZH: Dict = {
   "rules.add": "添加",
 
   "raw.title": "YAML 文本编辑",
+  "raw.title.lua": "Lua 文本编辑",
   "raw.hint.default": "切换回可视化编辑或点击顶部保存时会自动同步。",
   "raw.hint.validate": "保存时会校验 YAML 结构。",
+  "raw.hint.validate.lua": "保存时会校验 Lua 配置，确认后转换为 YAML 文件。",
   "raw.hint.synced": "YAML 已同步到表单。",
+  "raw.hint.synced.lua": "Lua 已同步到表单。",
   "raw.hint.parse_failed": "YAML 解析失败: {{message}}",
+  "raw.hint.parse_failed.lua": "Lua 解析失败: {{message}}",
+  "config.file_format": "当前配置文件: {{path}} ({{format}})",
+  "lua_convert.title": "保存将转换配置文件",
+  "lua_convert.body":
+    "当前配置文件是 {{luaPath}}。保存后，该文件会被重命名为 {{backupPath}}（如已有同名备份文件将被覆盖），并生成新的 YAML 配置文件 {{yamlPath}}。之后在线编辑将使用 YAML 文件。确认保存吗？",
+  "lua_convert.confirm": "确认保存并转换",
+  "lua_discard.title": "放弃可视化修改？",
+  "lua_discard.body":
+    "当前配置文件是 Lua 格式，文本编辑显示的是原 Lua 文件，不包含刚才的可视化修改。切换过去后保存文本将放弃这些可视化修改。确认切换吗？",
+  "lua_discard.confirm": "确认切换",
 
   "remote.url_placeholder": "https://raw.githubusercontent.com/.../config.yml",
   "remote.hint.empty_url": "请输入 URL",
@@ -655,11 +668,24 @@ const EN: Dict = {
   "rules.add": "Add",
 
   "raw.title": "YAML Editor",
+  "raw.title.lua": "Lua Editor",
   "raw.hint.default":
     "Switch back to visual editing or click save above to sync automatically.",
   "raw.hint.validate": "YAML structure will be validated when saving.",
+  "raw.hint.validate.lua": "Lua config will be validated and converted to a YAML file on save.",
   "raw.hint.synced": "YAML synced to the form.",
+  "raw.hint.synced.lua": "Lua synced to the form.",
   "raw.hint.parse_failed": "YAML parse failed: {{message}}",
+  "raw.hint.parse_failed.lua": "Lua parse failed: {{message}}",
+  "config.file_format": "Current config file: {{path}} ({{format}})",
+  "lua_convert.title": "Save will convert the config file",
+  "lua_convert.body":
+    "The current config file is {{luaPath}}. On save it will be renamed to {{backupPath}} (an existing backup with that name will be overwritten) and a new YAML config file {{yamlPath}} will be created. Online editing will use the YAML file afterwards. Save now?",
+  "lua_convert.confirm": "Save and convert",
+  "lua_discard.title": "Discard visual edits?",
+  "lua_discard.body":
+    "The current config file is Lua. The text editor shows the original Lua file without your visual edits. Saving the text after switching will discard those visual edits. Switch anyway?",
+  "lua_discard.confirm": "Switch",
 
   "remote.url_placeholder": "https://raw.githubusercontent.com/.../config.yml",
   "remote.hint.empty_url": "Please enter a URL",

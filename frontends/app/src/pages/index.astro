@@ -209,6 +209,7 @@ import '../styles/global.css';
             <div class="mb-6 flex items-center justify-between gap-3">
               <div>
                 <h2 class="text-lg font-bold text-gray-900 dark:text-white" data-i18n="config.title">配置助手</h2>
+                <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 font-mono" id="configFileInfo"></div>
               </div>
               <div class="text-sm text-gray-500 dark:text-gray-400" id="saveHint"></div>
             </div>
@@ -435,7 +436,7 @@ import '../styles/global.css';
           <div class="config-sub-panel hidden" data-config-panel="raw">
             <div class="glass-card rounded-3xl p-6">
               <div class="mb-4 flex items-center justify-between">
-                <h3 class="text-base font-semibold text-gray-900 dark:text-white" data-i18n="raw.title">YAML 文本编辑</h3>
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white" id="rawEditorTitle" data-i18n="raw.title">YAML 文本编辑</h3>
               </div>
               <textarea
                 id="rawEditorTextarea"
@@ -635,6 +636,23 @@ import '../styles/global.css';
         <div class="flex items-center justify-end gap-3 border-t border-gray-200 bg-white/90 px-6 py-4 backdrop-blur dark:border-gray-800 dark:bg-gray-950/90">
           <button id="btnStopCronCancel" class="rounded-2xl bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700" data-i18n="common.cancel">取消</button>
           <button id="btnStopCronConfirm" class="rounded-2xl bg-red-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-red-500/25 transition hover:bg-red-600" data-i18n="cron_stop.confirm">停止定时任务</button>
+        </div>
+      </div>
+    </div>
+
+
+    <div id="confirmModal" class="fixed inset-0 z-50 hidden">
+      <div id="confirmBackdrop" class="absolute inset-0 bg-black/50 backdrop-blur-sm opacity-0 transition-opacity"></div>
+      <div id="confirmContent" class="absolute inset-x-4 top-28 mx-auto max-w-xl translate-y-6 overflow-hidden rounded-3xl bg-gray-50 shadow-2xl transition-transform dark:bg-gray-950">
+        <div class="border-b border-gray-200 px-6 py-4 dark:border-gray-800">
+          <h2 class="text-lg font-bold text-gray-900 dark:text-white" id="confirmTitle"></h2>
+        </div>
+        <div class="p-6">
+          <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200" id="confirmBody"></div>
+        </div>
+        <div class="flex items-center justify-end gap-3 border-t border-gray-200 bg-white/90 px-6 py-4 backdrop-blur dark:border-gray-800 dark:bg-gray-950/90">
+          <button id="btnConfirmCancel" class="rounded-2xl bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700" data-i18n="common.cancel">取消</button>
+          <button id="btnConfirmOk" class="rounded-2xl bg-primary-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-primary-600/25 transition hover:bg-primary-700"></button>
         </div>
       </div>
     </div>

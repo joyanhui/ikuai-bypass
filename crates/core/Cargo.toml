@@ -16,7 +16,8 @@ regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml = "0.9"
+serde_norway = "0.9"
+mlua = { version = "0.11", features = ["lua54", "vendored", "serde"] }
 thiserror = "2.0"
 tokio = { version = "1.47", features = ["rt", "sync", "time"] }
 

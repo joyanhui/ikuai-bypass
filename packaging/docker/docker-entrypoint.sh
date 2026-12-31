@@ -12,7 +12,7 @@ ln -sf "/usr/share/zoneinfo/${TZ}" /etc/localtime 2>/dev/null || true
 
 mkdir -p "${CONFIG_DIR}"
 
-if [ ! -f "${CONFIG_PATH}" ]; then
+if [ ! -f "${CONFIG_PATH}" ] && [ ! -f "${CONFIG_DIR}/config.yaml" ] && [ ! -f "${CONFIG_DIR}/config.lua" ]; then
   cp "${TEMPLATE_PATH}" "${CONFIG_PATH}"
 fi
 

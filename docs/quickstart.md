@@ -51,6 +51,12 @@ username: admin # 登录用户名
 password: your_password # 爱快路由器的登录密码
 ```
 
+### Lua 配置文件
+
+配置文件也支持 Lua 格式，文件名用 `config.lua`，内容用 `return { ... }` 返回配置表，字段名与 YAML 相同，含 `-` 的字段名要用 `["字段名"]` 写法。也可以用 `-c` 参数指定任意 `.yml`、`.yaml` 或 `.lua` 文件。同目录下同名的 YAML 和 Lua 配置只能保留一个，同时存在会启动报错。
+
+Lua 配置只能读取，不能在线写回。在 WebUI 或 GUI 中保存 Lua 配置时，界面会先提示确认，确认后原文件重命名为 `config.lua.backup`，并生成同名 `config.yml`，之后在线编辑使用 YAML 文件。
+
 ### 可视化编辑
 执行 `./ikuai-bypass -r cron -c ./config.yml` 可以访问 `http://你的ip:19001` 然后使用默认的webui管理用户名密码 `admin` `admin888` 进入一个可视化表单来修改编辑配置。
 

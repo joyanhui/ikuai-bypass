@@ -488,7 +488,7 @@ install_app() {
     chmod +x "${BIN_PATH}"
 
     # 如果 config.yml 不存在，从 sample 复制
-    if [ ! -f "${CONFIG_PATH}" ]; then
+    if [ ! -f "${CONFIG_PATH}" ] && [ ! -f "${INSTALL_DIR}/config.yaml" ] && [ ! -f "${INSTALL_DIR}/config.lua" ]; then
         if [ -f "${unpack_dir}/config.yml" ]; then
             install_file_atomic "${unpack_dir}/config.yml" "${CONFIG_PATH}" 0644 || {
                 ikb_error "config_write" "Failed to write config.yml" "${CONFIG_PATH}"

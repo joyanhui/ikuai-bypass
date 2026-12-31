@@ -36,18 +36,56 @@ async fn get_config_meta(state: tauri::State<'_, AppState>) -> Result<ConfigMeta
     ikb_core::app::build_config_meta(cfg_snapshot.as_ref(), &path_guard)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+struct SaveConfigResult {
+    conf_path: String,
+    conf_format: String,
+    converted_from_lua: bool,
+}
+
 #[tauri::command]
-async fn save_raw_yaml(state: tauri::State<'_, AppState>, yaml_text: String) -> Result<(), String> {
-    let cfg = {
+async fn parse_config(
+    state: tauri::State<'_, AppState>,
+    text: String,
+    format: String,
+) -> Result<ConfigMeta, String> {
+    let parsed_format = ikb_core::config::ConfigFormat::from_name(&format)
+        .ok_or_else(|| format!("Unsupported config format: {}", format))?;
+    let path_guard = state.config_path.lock().await;
+    ikb_core::app::build_config_meta_from_text(&path_guard, &text, parsed_format)
+}
+
+#[tauri::command]
+async fn save_config(
+    state: tauri::State<'_, AppState>,
+    text: String,
+    format: String,
+) -> Result<SaveConfigResult, String> {
+    let parsed_format = ikb_core::config::ConfigFormat::from_name(&format)
+        .ok_or_else(|| format!("Unsupported config format: {}", format))?;
+    let saved = {
         let path_guard = state.config_path.lock().await;
-        Config::validate_and_save_raw_yaml(&yaml_text, &*path_guard)
+        ikb_core::config::save_online_config(&path_guard, &text, parsed_format)
             .map_err(|e| format!("Failed to save config: {}", e))?
     };
-    let new_cron = cfg.cron.to_string();
-    let new_module = cfg.module.to_string();
-    *state.config.lock().await = Arc::new(cfg);
-    state.runtime.set_defaults(Some(new_module), Some(new_cron)).await;
-    Ok(())
+    let new_cron = saved.config.cron.to_string();
+    let new_module = if saved.explicit_mode {
+        saved.config.module.to_string()
+    } else {
+        String::new()
+    };
+    let result = SaveConfigResult {
+        conf_path: saved.path.to_string_lossy().to_string(),
+        conf_format: saved.format.as_str().to_string(),
+        converted_from_lua: saved.converted_from_lua,
+    };
+    *state.config_path.lock().await = saved.path;
+    *state.config.lock().await = Arc::new(saved.config);
+    state
+        .runtime
+        .set_defaults(Some(new_module), Some(new_cron))
+        .await;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -230,7 +268,17 @@ pub fn run() {
         .setup(move |app| {
             // 移动端必须坚持使用应用沙箱目录，避免 fallback 到不可预期的 cwd。
             // Mobile must stay inside app-managed sandbox paths instead of falling back to cwd.
-            let config_path = resolve_gui_config_path(app);
+            let requested_config_path = resolve_gui_config_path(app);
+            let config_path = match ikb_core::config::resolve_config_path(&requested_config_path) {
+                Ok(path) => path,
+                Err(err) => {
+                    eprintln!(
+                        "[CONF:配置读取] Failed to resolve configuration file: {}",
+                        err
+                    );
+                    requested_config_path
+                }
+            };
             ensure_config_parent_dir(&config_path);
 
             let state = app.state::<AppState>();
@@ -265,7 +313,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_config_meta,
-            save_raw_yaml,
+            save_config,
+            parse_config,
             test_ikuai_login,
             test_github_proxy,
             runtime_status,

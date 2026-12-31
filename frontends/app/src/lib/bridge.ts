@@ -95,9 +95,20 @@ export type ProxyConfig = {
   pass: string;
 };
 
+export type ConfigFormat = 'yaml' | 'lua';
+
+export type SaveConfigResult = {
+  conf_path: string;
+  conf_format: string;
+  converted_from_lua: boolean;
+};
+
 export type ConfigMeta = {
   conf_path: string;
+  conf_format?: string;
+  raw_text?: string;
   raw_yaml?: string;
+  config_value?: JsonValue;
   // Backend may include extra keys; allow missing values.
   // 后端可能包含额外字段；这里允许缺省值。
   [k: string]: JsonValue | undefined;
@@ -151,16 +162,29 @@ export const bridge = {
     return text;
   },
 
-  async saveRawYaml(yamlText: string): Promise<void> {
+  async saveConfig(text: string, format: ConfigFormat): Promise<SaveConfigResult> {
     if (await isTauriReady()) {
-      await tauriInvoke<void>('save_raw_yaml', {
-        yamlText,
+      return await tauriInvoke<SaveConfigResult>('save_config', {
+        text,
+        format,
       });
-      return;
     }
-    await fetchJson('/api/save-raw', {
+    return await fetchJson<SaveConfigResult>('/api/save-config', {
       method: 'POST',
-      body: JSON.stringify({ yaml_text: yamlText }),
+      body: JSON.stringify({ text, format }),
+    });
+  },
+
+  async parseConfig(text: string, format: ConfigFormat): Promise<ConfigMeta> {
+    if (await isTauriReady()) {
+      return await tauriInvoke<ConfigMeta>('parse_config', {
+        text,
+        format,
+      });
+    }
+    return await fetchJson<ConfigMeta>('/api/config/parse', {
+      method: 'POST',
+      body: JSON.stringify({ text, format }),
     });
   },
 

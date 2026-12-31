@@ -192,10 +192,20 @@ fn main() {
     let normalized = normalize_go_style_args(&raw_args);
     let mut args = Args::parse_from(normalized);
 
-    let config_path = args
+    let requested_config_path = args
         .config_path
         .take()
         .unwrap_or_else(ikb_core::paths::default_config_path);
+    let config_path = match ikb_core::config::resolve_config_path(&requested_config_path) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!(
+                "[CONF:配置读取] Failed to resolve configuration file: {}",
+                e
+            );
+            std::process::exit(1);
+        }
+    };
 
     ensure_config_exists_or_prompt_create(&config_path);
 

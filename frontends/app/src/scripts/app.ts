@@ -1,7 +1,7 @@
 import { bridge } from '../lib/bridge.ts';
 import type { RuntimeStatus } from '../lib/bridge.ts';
-import { defaultUiConfig, fromBackendMeta, toBackendPayload, yamlDump, yamlParse } from '../lib/config_model.ts';
-import type { UiConfig } from '../lib/config_model.ts';
+import { defaultUiConfig, fromBackendMeta, toBackendPayload, yamlDump, yamlDumpValue, yamlParse } from '../lib/config_model.ts';
+import type { ConfigFormat, UiConfig } from '../lib/config_model.ts';
 import { loadJson, saveJson } from '../lib/storage.ts';
 import { getLanguage, initLanguage, t, toggleLanguage } from '../lib/i18n.ts';
 import { BRAND } from '../lib/branding.ts';
@@ -13,7 +13,11 @@ import { removeYamlSeqItem, updateYamlPaths, upsertYamlSeqItem } from '../lib/ya
 const state = {
   cfg: defaultUiConfig(),
   rawYaml: '',
+  rawLua: '',
+  initialRawYaml: '',
   confPath: '',
+  configFormat: 'yaml' as ConfigFormat,
+  rawFormat: 'yaml' as ConfigFormat,
   selectedModule: 'ispdomain',
   selectedRunMode: 'once' as 'cron' | 'cronAft' | 'once' | 'clean',
   selectedConfigTab: 'visual' as 'visual' | 'raw',
@@ -30,7 +34,7 @@ const state = {
 };
 
 const RECONNECT_DELAY = 3000;
-const MODAL_IDS = ['remoteConfigModal', 'ruleEditorModal', 'stopCronModal', 'aboutModal', 'proxyModal'] as const;
+const MODAL_IDS = ['remoteConfigModal', 'ruleEditorModal', 'stopCronModal', 'aboutModal', 'proxyModal', 'confirmModal'] as const;
 
 let configMissingDetected = false;
 let configMissingPrompted = false;
@@ -64,7 +68,7 @@ const setRawEditorValue = (value: string) => {
 };
 
 const refreshEditorFromRawYaml = () => {
-  if (state.selectedConfigTab !== 'raw') return;
+  if (state.selectedConfigTab !== 'raw' || state.rawFormat !== 'yaml') return;
   const current = getRawEditorValue();
   if (current !== state.rawYaml) {
     setRawEditorValue(state.rawYaml);
@@ -75,6 +79,43 @@ const applyStateFromRawYaml = () => {
   const doc = yamlParse(state.rawYaml);
   const parsed = fromBackendMeta(doc);
   state.cfg = parsed.cfg;
+};
+
+let confirmResolver: ((value: boolean) => void) | null = null;
+
+const askConfirm = (title: string, body: string, confirmText: string) =>
+  new Promise<boolean>((resolve) => {
+    confirmResolver = resolve;
+    const titleEl = document.getElementById('confirmTitle');
+    const bodyEl = document.getElementById('confirmBody');
+    const okEl = document.getElementById('btnConfirmOk');
+    if (titleEl) titleEl.textContent = title;
+    if (bodyEl) bodyEl.textContent = body;
+    if (okEl) okEl.textContent = confirmText;
+    openModal('confirmModal');
+  });
+
+const settleConfirm = (value: boolean) => {
+  closeModal('confirmModal');
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  resolve?.(value);
+};
+
+const initConfirmModal = () => {
+  document.getElementById('btnConfirmOk')?.addEventListener('click', () => settleConfirm(true));
+  document.getElementById('btnConfirmCancel')?.addEventListener('click', () => settleConfirm(false));
+  document.getElementById('confirmBackdrop')?.addEventListener('click', () => settleConfirm(false));
+};
+
+const updateConfigFileInfo = () => {
+  const el = document.getElementById('configFileInfo');
+  if (el) {
+    el.textContent = tt('config.file_format', {
+      path: state.confPath || './config.yml',
+      format: state.configFormat === 'lua' ? 'Lua' : 'YAML',
+    });
+  }
 };
 
 // ============================================
@@ -258,7 +299,9 @@ const initModalEscape = () => {
       const el = document.getElementById(id);
       return el && !el.classList.contains('hidden');
     });
-    if (visible) {
+    if (visible === 'confirmModal') {
+      settleConfirm(false);
+    } else if (visible) {
       closeModal(visible);
     }
   });
@@ -600,6 +643,8 @@ const useEmbeddedDefaultConfig = async () => {
   try {
     const text = await bridge.getEmbeddedDefaultConfig();
     state.rawYaml = text;
+    state.rawFormat = 'yaml';
+    state.initialRawYaml = text;
     applyStateFromRawYaml();
     bindConfigFields();
     renderCmd();
@@ -936,9 +981,28 @@ const initMainTabs = () => {
   });
 };
 
-const applyRawEditorToState = () => {
+const applyRawEditorToState = async (): Promise<boolean> => {
   const hint = document.getElementById('rawEditorHint');
   if (!getRawEditorTextarea()) return true;
+
+  if (state.rawFormat === 'lua') {
+    try {
+      const text = getRawEditorValue();
+      const meta = await bridge.parseConfig(text, 'lua');
+      const parsed = fromBackendMeta(meta);
+      state.rawLua = text;
+      state.cfg = parsed.cfg;
+      state.rawYaml = yamlDumpValue(parsed.configValue ?? toBackendPayload(parsed.cfg));
+      if (hint) hint.textContent = tt('raw.hint.synced.lua');
+      bindConfigFields();
+      renderCmd();
+      return true;
+    } catch (err) {
+      if (hint) hint.textContent = tt('raw.hint.parse_failed.lua', { message: getErrorMessage(err) });
+      showToast(tt('toast.yaml_fix_first'));
+      return false;
+    }
+  }
 
   try {
     state.rawYaml = getRawEditorValue();
@@ -1468,13 +1532,33 @@ const commitBasicConfigToRawYaml = () => {
 
 const saveConfig = async () => {
   try {
-    if (state.selectedConfigTab === 'raw' && !applyRawEditorToState()) {
-      return;
-    }
-    if (state.selectedConfigTab === 'visual') {
+    let text: string;
+    let format: ConfigFormat;
+    if (state.selectedConfigTab === 'raw') {
+      if (!(await applyRawEditorToState())) {
+        return;
+      }
+      text = state.rawFormat === 'lua' ? state.rawLua : state.rawYaml;
+      format = state.rawFormat;
+    } else {
       commitBasicConfigToRawYaml();
+      text = state.rawYaml;
+      format = 'yaml';
     }
-    await bridge.saveRawYaml(state.rawYaml);
+    if (state.configFormat === 'lua') {
+      const luaPath = state.confPath || './config.lua';
+      const confirmed = await askConfirm(
+        tt('lua_convert.title'),
+        tt('lua_convert.body', {
+          luaPath,
+          backupPath: `${luaPath}.backup`,
+          yamlPath: luaPath.replace(/\.lua$/i, '.yml'),
+        }),
+        tt('lua_convert.confirm'),
+      );
+      if (!confirmed) return;
+    }
+    await bridge.saveConfig(text, format);
     showToast(tt('toast.config_saved'));
     await loadBackend();
   } catch (err) {
@@ -1497,8 +1581,20 @@ const loadRemoteConfig = async () => {
   try {
     const text = await bridge.fetchRemoteConfig(url, state.cfg.proxy, state.cfg.githubProxy);
     saveJson('ikb_remote_url', url);
-    state.rawYaml = text;
-    applyStateFromRawYaml();
+    if (url.toLowerCase().endsWith('.lua') || text.trimStart().startsWith('return')) {
+      const meta = await bridge.parseConfig(text, 'lua');
+      const parsed = fromBackendMeta(meta);
+      state.rawLua = text;
+      state.rawFormat = 'lua';
+      state.cfg = parsed.cfg;
+      state.rawYaml = yamlDumpValue(parsed.configValue ?? toBackendPayload(parsed.cfg));
+      state.initialRawYaml = state.rawYaml;
+    } else {
+      state.rawYaml = text;
+      state.rawFormat = 'yaml';
+      state.initialRawYaml = text;
+      applyStateFromRawYaml();
+    }
     bindConfigFields();
     renderCmd();
     refreshEditorFromRawYaml();
@@ -1970,11 +2066,18 @@ const openRuleEditor = (listKey: RuleListKey, index: number, readonly: boolean) 
 };
 
 const openRawEditor = () => {
-  const value = state.rawYaml || yamlDump(toBackendPayload(state.cfg));
+  const value =
+    state.rawFormat === 'lua'
+      ? state.rawLua
+      : state.rawYaml || yamlDump(toBackendPayload(state.cfg));
   setRawEditorValue(value);
+  const title = document.getElementById('rawEditorTitle');
+  if (title) {
+    title.textContent = tt(state.rawFormat === 'lua' ? 'raw.title.lua' : 'raw.title');
+  }
   const hint = document.getElementById('rawEditorHint');
   if (hint) {
-    hint.textContent = tt('raw.hint.validate');
+    hint.textContent = tt(state.rawFormat === 'lua' ? 'raw.hint.validate.lua' : 'raw.hint.validate');
   }
 };
 
@@ -2275,22 +2378,31 @@ const renderPresets = () => {
 const loadBackend = async () => {
   try {
     const meta = await bridge.getConfigMeta();
-    const metaObj = meta as Record<string, unknown>;
-    const rawYamlFromBackend = typeof metaObj.raw_yaml === 'string' ? metaObj.raw_yaml : '';
-    configMissingDetected = !rawYamlFromBackend.trim();
     const parsed = fromBackendMeta(meta);
-    
+    configMissingDetected = !parsed.rawText.trim();
+
     state.cfg = parsed.cfg;
     state.confPath = parsed.confPath;
-    state.rawYaml = rawYamlFromBackend || yamlDump(toBackendPayload(parsed.cfg));
+    state.configFormat = parsed.confFormat;
+    state.rawFormat = parsed.confFormat;
+    state.rawLua = parsed.confFormat === 'lua' ? parsed.rawText : '';
+    state.rawYaml =
+      parsed.confFormat === 'yaml' && parsed.rawText.trim()
+        ? parsed.rawText
+        : yamlDumpValue(parsed.configValue ?? toBackendPayload(parsed.cfg));
+    state.initialRawYaml = state.rawYaml;
     applyStateFromRawYaml();
     bindConfigFields();
     renderCmd();
-    
+    updateConfigFileInfo();
+    if (state.selectedConfigTab === 'raw') {
+      openRawEditor();
+    }
+
     // 更新配置路径显示
     const cmdConfigPath = document.getElementById('cmdConfigPath') as HTMLInputElement;
     if (cmdConfigPath) cmdConfigPath.value = state.confPath || './config.yml';
-    
+
     // 更新副标题
     const subtitle = document.getElementById('subtitle');
     if (subtitle) subtitle.textContent = (await bridge.isTauriReady()) ? tt('about.runtime.tauri') : tt('about.runtime.web');
@@ -2308,7 +2420,7 @@ const loadBackend = async () => {
       captureRemoteInitialUrl();
       openModal('remoteConfigModal');
     }
-    
+
   } catch (err) {
     showToast(tt('toast.load_config_failed', { message: getErrorMessage(err) }));
   }
@@ -2384,6 +2496,7 @@ const init = async () => {
   initProxyModal();
   initCmdModal();
   initModalEscape();
+  initConfirmModal();
   
   // 启动状态更新（不依赖后端数据加载，保证 UI 始终可交互）
   // Status polling is independent — ensures UI stays interactive even if IPC fails
@@ -2407,7 +2520,8 @@ const init = async () => {
       document.title = BRAND.appTitle;
       const h1 = document.getElementById('appTitle');
       if (h1) h1.textContent = BRAND.appTitle;
-      const subtitle = document.getElementById('subtitle');
+      // 更新副标题
+    const subtitle = document.getElementById('subtitle');
       if (subtitle) {
         subtitle.textContent = BRAND.tauriSubtitle;
         // 锁定品牌文案，避免语言切换覆盖。

@@ -141,11 +141,32 @@ function asToggleStr(v: unknown): string {
   return asNum(v, 0) === 1 ? '1' : '0';
 }
 
-export function fromBackendMeta(meta: unknown): { cfg: UiConfig; confPath: string } {
+export type ConfigFormat = 'yaml' | 'lua';
+
+export function configFormatFromPath(path: string): ConfigFormat {
+  return path.toLowerCase().endsWith('.lua') ? 'lua' : 'yaml';
+}
+
+export function fromBackendMeta(meta: unknown): {
+  cfg: UiConfig;
+  confPath: string;
+  confFormat: ConfigFormat;
+  rawText: string;
+  configValue: unknown;
+} {
   const cfg = defaultUiConfig();
 
   const metaObj = asRecord(meta);
   const confPath = asStr(metaObj.conf_path, '');
+  const confFormat: ConfigFormat =
+    metaObj.conf_format === 'lua' ? 'lua' : configFormatFromPath(confPath);
+  const rawText =
+    typeof metaObj.raw_text === 'string'
+      ? metaObj.raw_text
+      : typeof metaObj.raw_yaml === 'string'
+        ? metaObj.raw_yaml
+        : '';
+  const configValue = metaObj.config_value;
 
   cfg.ikuaiUrl = asStr(metaObj['ikuai-url'], '');
   cfg.ikuaiUrlIgnoreCert = !!metaObj['ikuai-url-ignore-cert'];
@@ -233,7 +254,7 @@ export function fromBackendMeta(meta: unknown): { cfg: UiConfig; confPath: strin
     };
   });
 
-  return { cfg, confPath };
+  return { cfg, confPath, confFormat, rawText, configValue };
 }
 
 export function toBackendPayload(ui: UiConfig): JsonRecord {
@@ -297,6 +318,10 @@ export function toBackendPayload(ui: UiConfig): JsonRecord {
 
 export function yamlDump(payload: JsonRecord): string {
   return yaml.dump(payload, { lineWidth: 120, noCompatMode: true });
+}
+
+export function yamlDumpValue(value: unknown): string {
+  return yaml.dump(value, { lineWidth: 120, noCompatMode: true });
 }
 
 export function yamlParse(text: string): unknown {

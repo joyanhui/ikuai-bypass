@@ -1,7 +1,9 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -80,11 +82,61 @@ pub enum ConfigError {
     #[error("write config failed: {0}")]
     WriteFailed(std::io::Error),
     #[error("parse yaml failed: {0}")]
-    ParseFailed(#[from] serde_yaml::Error),
-    #[error("security violation: file extension must be .yml or .yaml")]
+    ParseFailed(#[from] serde_norway::Error),
+    #[error("parse lua failed: {0}")]
+    ParseLuaFailed(String),
+    #[error("multiple config files found, keep only one of: {0}")]
+    MultipleConfigFiles(String),
+    #[error("unsupported config format: {0}")]
+    InvalidFormat(String),
+    #[error("security violation: file extension must be .yml, .yaml or .lua")]
     InvalidExtension,
     #[error("security violation: cannot write to a symbolic link")]
     SymlinkDenied,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfigFormat {
+    Yaml,
+    Lua,
+}
+
+impl ConfigFormat {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension().and_then(OsStr::to_str)?;
+        Self::from_name(ext)
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "yml" | "yaml" => Some(Self::Yaml),
+            "lua" => Some(Self::Lua),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Yaml => "yaml",
+            Self::Lua => "lua",
+        }
+    }
+}
+
+pub struct ParsedConfig {
+    pub config: Config,
+    pub value: serde_json::Value,
+    pub explicit_mode: bool,
+}
+
+pub struct SavedConfig {
+    pub config: Config,
+    pub path: PathBuf,
+    pub format: ConfigFormat,
+    pub yaml_text: String,
+    pub converted_from_lua: bool,
+    pub explicit_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -285,14 +337,25 @@ impl Config {
     }
 
     pub fn load_from_yaml_str(raw: &str) -> Result<Self, ConfigError> {
-        let mut cfg: Config = serde_yaml::from_str(raw)?;
+        let mut cfg: Config = serde_norway::from_str(raw)?;
         cfg.apply_defaults();
         Ok(cfg)
     }
 
+    pub fn load_from_lua_str(raw: &str) -> Result<Self, ConfigError> {
+        Ok(parse_config_text(raw, ConfigFormat::Lua)?.config)
+    }
+
+    pub fn load_from_str(raw: &str, format: ConfigFormat) -> Result<Self, ConfigError> {
+        Ok(parse_config_text(raw, format)?.config)
+    }
+
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        let path = path.as_ref();
+        let format = ConfigFormat::from_path(path).ok_or(ConfigError::InvalidExtension)?;
+        check_config_conflicts(path)?;
         let raw = fs::read_to_string(path).map_err(ConfigError::ReadFailed)?;
-        Self::load_from_yaml_str(&raw)
+        Self::load_from_str(&raw, format)
     }
 
     pub fn apply_defaults(&mut self) {
@@ -388,7 +451,7 @@ impl Config {
     }
 
     pub fn save_to_path(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
-        let data = serde_yaml::to_string(self)?;
+        let data = serde_norway::to_string(self)?;
         write_config_file(path.as_ref(), data.as_bytes())
     }
 
@@ -396,43 +459,325 @@ impl Config {
         raw: &str,
         path: impl AsRef<Path>,
     ) -> Result<Self, ConfigError> {
-        let cfg = Self::load_from_yaml_str(raw)?;
-        write_config_file(path.as_ref(), raw.as_bytes())?;
-        Ok(cfg)
+        Ok(save_online_config(path.as_ref(), raw, ConfigFormat::Yaml)?.config)
     }
 
-    /// Returns true when the raw YAML explicitly contains a top-level `mode` field.
-    /// 判断原始 YAML 是否显式包含顶层 mode 字段。
-    /// Used by save-raw to avoid overriding the runtime module chosen via CLI args
-    /// (e.g. `-m ipgroup`) when the saved config does not mention `mode` at all.
-    /// 用于 save-raw：当保存的配置完全不包含 mode 字段时，避免覆盖 CLI 启动参数指定的模块。
     pub fn yaml_has_explicit_mode(raw: &str) -> bool {
-        serde_yaml::from_str::<serde_yaml::Value>(raw)
+        Self::raw_has_explicit_mode(raw, ConfigFormat::Yaml)
+    }
+
+    pub fn raw_has_explicit_mode(raw: &str, format: ConfigFormat) -> bool {
+        parse_config_value(raw, format)
             .map(|value| value.get("mode").is_some())
             .unwrap_or(false)
     }
 }
 
-fn write_config_file(path: &Path, data: &[u8]) -> Result<(), ConfigError> {
-    validate_save_path(path)?;
-    ensure_parent_dir(path)?;
+pub fn parse_config_text(raw: &str, format: ConfigFormat) -> Result<ParsedConfig, ConfigError> {
+    match format {
+        ConfigFormat::Yaml => {
+            let config = Config::load_from_yaml_str(raw)?;
+            let value = parse_config_value(raw, format)?;
+            let explicit_mode = value.get("mode").is_some();
+            Ok(ParsedConfig {
+                config,
+                value,
+                explicit_mode,
+            })
+        }
+        ConfigFormat::Lua => parse_lua_config(raw),
+    }
+}
 
+pub fn parse_config_value(
+    raw: &str,
+    format: ConfigFormat,
+) -> Result<serde_json::Value, ConfigError> {
+    match format {
+        ConfigFormat::Yaml => {
+            let value: serde_norway::Value = serde_norway::from_str(raw)?;
+            Ok(yaml_value_to_json(value))
+        }
+        ConfigFormat::Lua => Ok(parse_lua_config(raw)?.value),
+    }
+}
+
+fn yaml_value_to_json(value: serde_norway::Value) -> serde_json::Value {
+    match value {
+        serde_norway::Value::Null => serde_json::Value::Null,
+        serde_norway::Value::Bool(v) => serde_json::Value::Bool(v),
+        serde_norway::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                serde_json::Value::Number(i.into())
+            } else if let Some(u) = n.as_u64() {
+                serde_json::Value::Number(u.into())
+            } else if let Some(f) = n.as_f64() {
+                serde_json::Number::from_f64(f)
+                    .map(serde_json::Value::Number)
+                    .unwrap_or(serde_json::Value::Null)
+            } else {
+                serde_json::Value::String(n.to_string())
+            }
+        }
+        serde_norway::Value::String(v) => serde_json::Value::String(v),
+        serde_norway::Value::Sequence(items) => {
+            serde_json::Value::Array(items.into_iter().map(yaml_value_to_json).collect())
+        }
+        serde_norway::Value::Mapping(mapping) => {
+            let mut object = serde_json::Map::new();
+            for (key, item) in mapping {
+                let key = match key {
+                    serde_norway::Value::String(v) => v,
+                    other => match yaml_value_to_json(other) {
+                        serde_json::Value::String(v) => v,
+                        v => v.to_string(),
+                    },
+                };
+                object.insert(key, yaml_value_to_json(item));
+            }
+            serde_json::Value::Object(object)
+        }
+        serde_norway::Value::Tagged(tagged) => yaml_value_to_json(tagged.value),
+    }
+}
+
+fn lua_error(err: mlua::Error) -> ConfigError {
+    ConfigError::ParseLuaFailed(err.to_string())
+}
+
+fn parse_lua_config(raw: &str) -> Result<ParsedConfig, ConfigError> {
+    use mlua::LuaSerdeExt;
+
+    if raw.as_bytes().starts_with(b"Lua") {
+        return Err(ConfigError::ParseLuaFailed(
+            "lua bytecode config is not allowed".to_string(),
+        ));
+    }
+    let lua = mlua::Lua::new_with(
+        mlua::StdLib::TABLE | mlua::StdLib::STRING | mlua::StdLib::MATH | mlua::StdLib::UTF8,
+        mlua::LuaOptions::default(),
+    )
+    .map_err(lua_error)?;
+    lua.set_memory_limit(16 * 1024 * 1024).map_err(lua_error)?;
+    let globals = lua.globals();
+    for name in [
+        "os",
+        "io",
+        "package",
+        "debug",
+        "coroutine",
+        "require",
+        "dofile",
+        "loadfile",
+        "load",
+        "loadstring",
+        "print",
+        "warn",
+        "collectgarbage",
+    ] {
+        globals.set(name, mlua::Value::Nil).map_err(lua_error)?;
+    }
+    let counter = Arc::new(AtomicU64::new(0));
+    let hook_counter = Arc::clone(&counter);
+    let started = Instant::now();
+    lua.set_hook(
+        mlua::HookTriggers::new().every_nth_instruction(1000),
+        move |_lua, _debug| {
+            let ticks = hook_counter.fetch_add(1, Ordering::Relaxed) + 1;
+            if ticks > 10_000 || started.elapsed() > Duration::from_secs(2) {
+                return Err(mlua::Error::RuntimeError(
+                    "lua config execution limit exceeded".to_string(),
+                ));
+            }
+            Ok(mlua::VmState::Continue)
+        },
+    )
+    .map_err(lua_error)?;
+    let value = lua
+        .load(raw)
+        .set_name("config.lua")
+        .eval::<mlua::Value>()
+        .map_err(lua_error)?;
+    let table = match value {
+        mlua::Value::Table(table) => table,
+        _ => {
+            return Err(ConfigError::ParseLuaFailed(
+                "lua config must return a table".to_string(),
+            ));
+        }
+    };
+    let mut config: Config = lua
+        .from_value(mlua::Value::Table(table.clone()))
+        .map_err(lua_error)?;
+    config.apply_defaults();
+    let json_value = if table.is_empty() {
+        serde_json::Value::Object(serde_json::Map::new())
+    } else {
+        lua.from_value::<serde_json::Value>(mlua::Value::Table(table))
+            .map_err(lua_error)?
+    };
+    let explicit_mode = json_value.get("mode").is_some();
+    Ok(ParsedConfig {
+        config,
+        value: json_value,
+        explicit_mode,
+    })
+}
+
+pub fn sibling_config_paths(path: &Path) -> Vec<PathBuf> {
+    let Some(stem) = path.file_stem().and_then(OsStr::to_str) else {
+        return Vec::new();
+    };
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    ["yml", "yaml", "lua"]
+        .iter()
+        .map(|ext| parent.join(format!("{stem}.{ext}")))
+        .filter(|candidate| candidate.is_file())
+        .collect()
+}
+
+pub fn check_config_conflicts(path: &Path) -> Result<(), ConfigError> {
+    let candidates = sibling_config_paths(path);
+    if candidates.len() > 1 {
+        let list = candidates
+            .iter()
+            .map(|candidate| candidate.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ConfigError::MultipleConfigFiles(list));
+    }
+    Ok(())
+}
+
+pub fn resolve_config_path(requested: &Path) -> Result<PathBuf, ConfigError> {
+    let candidates = sibling_config_paths(requested);
+    if candidates.len() > 1 {
+        let list = candidates
+            .iter()
+            .map(|candidate| candidate.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ConfigError::MultipleConfigFiles(list));
+    }
+    if let Some(existing) = candidates.into_iter().next() {
+        return Ok(existing);
+    }
+    Ok(requested.to_path_buf())
+}
+
+pub fn save_online_config(
+    current_path: &Path,
+    text: &str,
+    text_format: ConfigFormat,
+) -> Result<SavedConfig, ConfigError> {
+    let current_format =
+        ConfigFormat::from_path(current_path).ok_or(ConfigError::InvalidExtension)?;
+    check_config_conflicts(current_path)?;
+    let parsed = parse_config_text(text, text_format)?;
+    match current_format {
+        ConfigFormat::Yaml => {
+            if text_format != ConfigFormat::Yaml {
+                return Err(ConfigError::InvalidFormat(
+                    "yaml config file only accepts yaml text".to_string(),
+                ));
+            }
+            validate_save_path(current_path)?;
+            backup_config_file(current_path)?;
+            write_config_file(current_path, text.as_bytes())?;
+            Ok(SavedConfig {
+                config: parsed.config,
+                path: current_path.to_path_buf(),
+                format: ConfigFormat::Yaml,
+                yaml_text: text.to_string(),
+                converted_from_lua: false,
+                explicit_mode: parsed.explicit_mode,
+            })
+        }
+        ConfigFormat::Lua => {
+            let yaml_text = match text_format {
+                ConfigFormat::Yaml => text.to_string(),
+                ConfigFormat::Lua => serde_norway::to_string(&parsed.value)?,
+            };
+            let config = Config::load_from_yaml_str(&yaml_text)?;
+            let target_path = current_path.with_extension("yml");
+            if target_path.exists() {
+                return Err(ConfigError::MultipleConfigFiles(format!(
+                    "{}, {}",
+                    current_path.display(),
+                    target_path.display()
+                )));
+            }
+            validate_save_path(&target_path)?;
+            ensure_parent_dir(&target_path)?;
+            let temp_path = temp_config_path(&target_path);
+            write_temp_config_file(&temp_path, yaml_text.as_bytes())?;
+            let backup_path = PathBuf::from(format!("{}.backup", current_path.display()));
+            if backup_path.symlink_metadata().is_ok() {
+                fs::remove_file(&backup_path).map_err(ConfigError::WriteFailed)?;
+            }
+            if let Err(err) = fs::rename(current_path, &backup_path) {
+                let _ = fs::remove_file(&temp_path);
+                return Err(ConfigError::WriteFailed(err));
+            }
+            if let Err(err) = fs::rename(&temp_path, &target_path) {
+                let _ = fs::rename(&backup_path, current_path);
+                let _ = fs::remove_file(&temp_path);
+                return Err(ConfigError::WriteFailed(err));
+            }
+            Ok(SavedConfig {
+                config,
+                path: target_path,
+                format: ConfigFormat::Yaml,
+                yaml_text,
+                converted_from_lua: true,
+                explicit_mode: parsed.explicit_mode,
+            })
+        }
+    }
+}
+
+fn temp_config_path(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.tmp", path.display()))
+}
+
+fn write_temp_config_file(path: &Path, data: &[u8]) -> Result<(), ConfigError> {
     #[cfg(unix)]
     {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut options = fs::OpenOptions::new();
         options.create(true).truncate(true).write(true).mode(0o600);
-        let mut f = options.open(path).map_err(ConfigError::WriteFailed)?;
-        f.write_all(data).map_err(ConfigError::WriteFailed)?;
+        let mut file = options.open(path).map_err(ConfigError::WriteFailed)?;
+        file.write_all(data).map_err(ConfigError::WriteFailed)?;
+        file.sync_all().map_err(ConfigError::WriteFailed)?;
         Ok(())
     }
 
     #[cfg(not(unix))]
     {
-        fs::write(path, data).map_err(ConfigError::WriteFailed)?;
-        Ok(())
+        fs::write(path, data).map_err(ConfigError::WriteFailed)
     }
+}
+
+fn backup_config_file(path: &Path) -> Result<(), ConfigError> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let backup_path = PathBuf::from(format!("{}.bak", path.display()));
+    fs::copy(path, &backup_path).map_err(ConfigError::WriteFailed)?;
+    Ok(())
+}
+
+fn write_config_file(path: &Path, data: &[u8]) -> Result<(), ConfigError> {
+    validate_save_path(path)?;
+    ensure_parent_dir(path)?;
+    let temp_path = temp_config_path(path);
+    write_temp_config_file(&temp_path, data)?;
+    if let Err(err) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(ConfigError::WriteFailed(err));
+    }
+    Ok(())
 }
 
 fn ensure_parent_dir(path: &Path) -> Result<(), ConfigError> {
@@ -440,6 +785,25 @@ fn ensure_parent_dir(path: &Path) -> Result<(), ConfigError> {
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(ConfigError::WriteFailed)?;
+    }
+    Ok(())
+}
+
+pub fn validate_config_path(path: &Path) -> Result<(), ConfigError> {
+    if ConfigFormat::from_path(path).is_none() {
+        return Err(ConfigError::InvalidExtension);
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(ConfigError::SymlinkDenied);
+            }
+        }
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(ConfigError::ReadFailed(e));
+            }
+        }
     }
     Ok(())
 }

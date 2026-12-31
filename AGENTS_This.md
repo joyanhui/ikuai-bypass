@@ -45,12 +45,12 @@ ikuai-bypass/
 - 若执行其他不退出进程的命令，不可接 `| tail` / `| head` 等待管道 EOF；截断输出改用 `do sleep x` 或重定向到文件再 tail。
 
 ## 配置与编辑模型（修正通用 AGENTS.md 的配置规范）
-- 本项目无数据库；配置以 `config.yml`（示例）为事实来源，前端配置编辑唯一真来源是 `rawYaml`。
-- 可视化编辑必须通过 YAML AST 定点修改 `rawYaml`（`frontends/app/src/lib/yaml_ast.ts`）；文本编辑直接编辑 `rawYaml`。
-- 后端保存必须先解析 YAML 校验，再按 `rawYaml` 原文写盘。
+- 本项目无数据库；配置文件只支持 YAML（`config.yml`/`config.yaml`）和 Lua（`config.lua`，`return { ... }`），同目录只能保留一个，默认生成 `config.yml`，示例以 `config.yml` 为事实来源。前端配置编辑以当前生效完整配置为底稿。
+- 可视化编辑必须通过 YAML AST 定点修改（`frontends/app/src/lib/yaml_ast.ts`）；文本编辑按当前文件格式编辑原文。
+- 后端保存必须先解析校验再写盘；当前文件是 Lua 时，保存前界面提示确认，确认后原文件重命名为 `.lua.backup` 并生成同名 `.yml`，后端只写 YAML。
 - 配置一致性：新增或修改配置项时，至少同步更新 `config.yml`、`crates/core/src/config.rs`、`frontends/app/src/lib/config_model.ts`、`frontends/app` 相关表单 / YAML AST / 保存逻辑。
 - 统一使用 `tag` 字段作为用户标识，不再新增 `name` 字段语义。
-- 配置覆写必须做 YAML 后缀、软链接和写入安全校验。
+- 配置覆写必须做配置文件后缀、软链接和写入安全校验。
 
 ## 通用规范不适用项
 - 错误码与 API 规范（OpenAPI 3.0、utoipa、错误码枚举唯一来源、TS 自动生成同步）：本项目是 CLI 为主的 iKuai 分流工具，调用爱快 HTTP API，自身无这套 API 契约体系，通用 AGENTS.md 该节不适用。

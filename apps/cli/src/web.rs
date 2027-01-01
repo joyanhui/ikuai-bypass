@@ -60,6 +60,77 @@ struct AppState {
     config: Arc<tokio::sync::Mutex<Arc<ikb_core::config::Config>>>,
     runtime: Arc<RuntimeService>,
     cli_login: String,
+    plugin_host: Option<Arc<PluginHost>>,
+}
+
+pub struct PluginHost {
+    id: String,
+    secret: Vec<u8>,
+}
+
+pub fn plugin_host() -> Option<Arc<PluginHost>> {
+    let id = std::env::var("FILEUNI_PLUGIN_ID").ok()?;
+    let id = id.trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let token = std::env::var("FILEUNI_PLUGIN_HOST_API_TOKEN").unwrap_or_default();
+    let secret = base64::engine::general_purpose::STANDARD
+        .decode(token.trim().as_bytes())
+        .unwrap_or_default();
+    Some(Arc::new(PluginHost { id, secret }))
+}
+
+pub fn plugin_data_dir() -> Option<PathBuf> {
+    if plugin_host().is_none() {
+        return None;
+    }
+    let dir = std::env::var("FILEUNI_PLUGIN_DATA_DIR").ok()?;
+    let dir = dir.trim();
+    if dir.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(dir))
+    }
+}
+
+pub fn plugin_port() -> Option<String> {
+    if plugin_host().is_none() {
+        return None;
+    }
+    let port = std::env::var("PORT").ok()?;
+    let port = port.trim().to_string();
+    match port.parse::<u16>() {
+        Ok(v) if v > 0 => Some(port),
+        _ => None,
+    }
+}
+
+fn hmac_sha256_hex(key: &[u8], message: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = Sha256::digest(key);
+        key_block[..hashed.len()].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    for byte in key_block.iter() {
+        inner.update([byte ^ 0x36]);
+    }
+    inner.update(message.as_bytes());
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    for byte in key_block.iter() {
+        outer.update([byte ^ 0x5c]);
+    }
+    outer.update(inner_hash);
+    outer
+        .finalize()
+        .iter()
+        .map(|byte| format!("{:02x}", byte))
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -94,9 +165,12 @@ pub async fn start_web_server(
         config,
         runtime,
         cli_login,
+        plugin_host: plugin_host(),
     });
 
     let api = Router::new()
+        .route("/health", get(api_health))
+        .route("/healthz", get(api_health))
         .route("/api/config", get(api_config))
         .route("/api/config/default", get(api_default_config))
         .route("/api/diagnostics/report", get(api_diagnostics_report))
@@ -127,7 +201,12 @@ pub async fn start_web_server(
         ))
         .with_state(Arc::clone(&state));
 
-    let addr = format!("0.0.0.0:{}", port);
+    let bind_host = if state.plugin_host.is_some() {
+        "127.0.0.1"
+    } else {
+        "0.0.0.0"
+    };
+    let addr = format!("{}:{}", bind_host, port);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| e.to_string())?;
@@ -142,6 +221,15 @@ pub async fn start_web_server(
     let conf_path = display_conf_path(&*state.config_path.lock().await);
     print_webui_banner(&port, &conf_path, &auth_user);
     Ok(())
+}
+
+async fn api_health() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        r#"{"ok":true}"#,
+    )
+        .into_response()
 }
 
 async fn api_config(State(state): State<Arc<AppState>>) -> Response {
@@ -499,11 +587,45 @@ async fn api_runtime_logs_stream(State(state): State<Arc<AppState>>) -> impl Int
     Sse::new(out).keep_alive(axum::response::sse::KeepAlive::default())
 }
 
+fn request_header(req: &axum::http::Request<axum::body::Body>, name: &str) -> String {
+    req.headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string()
+}
+
 async fn basic_auth(
     State(state): State<Arc<AppState>>,
     req: axum::http::Request<axum::body::Body>,
     next: Next,
 ) -> Response {
+    if let Some(host) = &state.plugin_host {
+        let path = req.uri().path();
+        if path == "/health" || path == "/healthz" {
+            return next.run(req).await;
+        }
+        let plugin_id = request_header(&req, "x-plugin-id");
+        let plugin_signature = request_header(&req, "x-plugin-id-signature");
+        let expected_plugin = hmac_sha256_hex(&host.secret, &format!("{}::0", host.id));
+        if plugin_id != host.id
+            || !constant_time_eq(plugin_signature.as_bytes(), expected_plugin.as_bytes())
+        {
+            return unauthorized();
+        }
+        let user_id = request_header(&req, "x-plugin-user-id");
+        let username = request_header(&req, "x-plugin-user-name");
+        let role = request_header(&req, "x-plugin-user-role");
+        let user_signature = request_header(&req, "x-plugin-user-signature");
+        let expected_user =
+            hmac_sha256_hex(&host.secret, &format!("{}:{}:{}", user_id, username, role));
+        if user_id.is_empty()
+            || !constant_time_eq(user_signature.as_bytes(), expected_user.as_bytes())
+        {
+            return unauthorized();
+        }
+        return next.run(req).await;
+    }
     let (user, pass) = {
         let cfg = state.config.lock().await;
         (

@@ -192,10 +192,13 @@ fn main() {
     let normalized = normalize_go_style_args(&raw_args);
     let mut args = Args::parse_from(normalized);
 
-    let requested_config_path = args
-        .config_path
-        .take()
-        .unwrap_or_else(ikb_core::paths::default_config_path);
+    let plugin_data_dir = web::plugin_data_dir();
+    let requested_config_path = args.config_path.take().unwrap_or_else(|| {
+        plugin_data_dir
+            .as_ref()
+            .map(|dir| dir.join("config.yml"))
+            .unwrap_or_else(ikb_core::paths::default_config_path)
+    });
     let config_path = match ikb_core::config::resolve_config_path(&requested_config_path) {
         Ok(v) => v,
         Err(e) => {
@@ -207,6 +210,18 @@ fn main() {
         }
     };
 
+    if plugin_data_dir.is_some() && !config_path.is_file() {
+        if let Some(parent) = config_path.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            eprintln!("[CONF:配置读取] Failed to create plugin data dir: {}", e);
+            std::process::exit(1);
+        }
+        if let Err(e) = ikb_core::config::Config::write_embedded_default_to_path(&config_path) {
+            eprintln!("[CONF:配置读取] Failed to create default config: {}", e);
+            std::process::exit(1);
+        }
+    }
     ensure_config_exists_or_prompt_create(&config_path);
 
     let cfg = match ikb_core::config::Config::load_from_path(&config_path) {
@@ -337,12 +352,15 @@ async fn run(
                         return 2;
                     }
                 }
-                let port = cfg.webui.port.trim().to_string();
-                if cfg.webui.enable && port.is_empty() {
+                let (webui_enable, port) = match web::plugin_port() {
+                    Some(port) => (true, port),
+                    None => (cfg.webui.enable, cfg.webui.port.trim().to_string()),
+                };
+                if webui_enable && port.is_empty() {
                     eprintln!("[CONF:配置错误] webui.port 为空，无法启动 WebUI");
                     return 2;
                 }
-                (cfg.cron.to_string(), cfg.webui.enable, port)
+                (cfg.cron.to_string(), webui_enable, port)
             };
 
             let runtime = Arc::new(RuntimeService::new(
@@ -447,12 +465,15 @@ async fn run(
                         return 2;
                     }
                 }
-                let port = cfg.webui.port.trim().to_string();
-                if cfg.webui.enable && port.is_empty() {
+                let (webui_enable, port) = match web::plugin_port() {
+                    Some(port) => (true, port),
+                    None => (cfg.webui.enable, cfg.webui.port.trim().to_string()),
+                };
+                if webui_enable && port.is_empty() {
                     eprintln!("[CONF:配置错误] webui.port 为空，无法启动 WebUI");
                     return 2;
                 }
-                (cfg.cron.to_string(), cfg.webui.enable, port)
+                (cfg.cron.to_string(), webui_enable, port)
             };
 
             let runtime = Arc::new(RuntimeService::new(

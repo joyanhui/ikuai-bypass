@@ -1,10 +1,16 @@
 import { defineConfig } from 'astro/config';
 import tailwindcss from '@tailwindcss/vite';
+import scopeIkb from './postcss-scope-ikb.mjs';
 
 export default defineConfig({
   output: 'static',
   vite: {
     plugins: [tailwindcss()],
+    css: {
+      postcss: {
+        plugins: [scopeIkb()],
+      },
+    },
     build: {
       // Keep build output warning-free; Monaco is intentionally large and lazy-loaded.
       chunkSizeWarningLimit: 4096,

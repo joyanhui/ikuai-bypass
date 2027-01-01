@@ -18,8 +18,41 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
+.ikb-root {
   --ikb-safe-top: env(safe-area-inset-top, 0px);
+  position: relative;
+  min-height: 100dvh;
+  background: linear-gradient(to bottom right, #f9fafb, #ffffff, #f3f4f6);
+  color: #111827;
+  transition: background-color 0.5s, color 0.5s;
+}
+
+.ikb-root.dark {
+  background: linear-gradient(to bottom right, #030712, #111827, #030712);
+  color: #f3f4f6;
+}
+
+.ikb-root[data-ikb-embedded='1'] {
+  min-height: 0;
+  overflow: clip;
+  border-radius: 1rem;
+}
+
+.ikb-root[data-ikb-embedded='1'] > header {
+  position: sticky;
+  top: 0;
+}
+
+.ikb-root[data-ikb-embedded='1'] .ikb-bg-decor {
+  position: absolute;
+}
+
+.ikb-root[data-ikb-embedded='1'] .ikb-header-pad {
+  padding-top: 0.75rem;
+}
+
+.ikb-root[data-ikb-embedded='1'] .ikb-main-pad {
+  padding-top: 1.5rem;
 }
 
 .ikb-header-pad {
@@ -34,19 +67,19 @@
 /* =============================
    Theme Toggle
    ============================= */
-#themeToggle .theme-icon {
+.ikb-root #themeToggle .theme-icon {
   display: none;
 }
 
-html[data-theme='auto'] #themeToggle .theme-icon-auto {
+.ikb-root[data-theme='auto'] #themeToggle .theme-icon-auto {
   display: block;
 }
 
-html[data-theme='light'] #themeToggle .theme-icon-light {
+.ikb-root[data-theme='light'] #themeToggle .theme-icon-light {
   display: block;
 }
 
-html[data-theme='dark'] #themeToggle .theme-icon-dark {
+.ikb-root[data-theme='dark'] #themeToggle .theme-icon-dark {
   display: block;
 }
 
@@ -54,7 +87,8 @@ html[data-theme='dark'] #themeToggle .theme-icon-dark {
   display: none !important;
 }
 
-* {
+.ikb-root,
+.ikb-root * {
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif, "Apple Color Emoji",
@@ -62,8 +96,7 @@ html[data-theme='dark'] #themeToggle .theme-icon-dark {
   -webkit-tap-highlight-color: transparent;
 }
 
-html,
-body {
+.ikb-root {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -100,16 +133,16 @@ svg.w-10 { width: 2.5rem; height: 2.5rem; }
 svg.w-12 { width: 3rem; height: 3rem; }
 
 .glass-card {
-  background: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(15, 23, 42, 0.14);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
 }
 
 .dark .glass-card {
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(30, 41, 59, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.28);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
@@ -131,11 +164,12 @@ svg.w-12 { width: 3rem; height: 3rem; }
 .module-chip {
   padding: 10px 8px;
   border-radius: 12px;
-  background: transparent;
-  color: rgb(107, 114, 128);
+  background: rgba(255, 255, 255, 0.75);
+  color: rgb(31, 41, 55);
   transition: all 0.2s ease;
   text-align: center;
-  border: 1px solid transparent;
+  border: 1px solid rgba(100, 116, 139, 0.5);
+  cursor: pointer;
 }
 
 .main-tab,
@@ -143,51 +177,137 @@ svg.w-12 { width: 3rem; height: 3rem; }
 .config-sub-tab {
   padding: 12px 10px;
   border-radius: 14px;
-  background: transparent;
-  color: rgb(107, 114, 128);
+  background: rgba(255, 255, 255, 0.75);
+  color: rgb(31, 41, 55);
   transition: all 0.2s ease;
   text-align: center;
-  border: 1px solid transparent;
+  border: 1px solid rgba(100, 116, 139, 0.5);
+  cursor: pointer;
 }
 
 .dark .main-tab,
 .dark .run-mode-chip,
 .dark .config-sub-tab {
-  color: rgb(156, 163, 175);
+  background: rgba(30, 41, 59, 0.8);
+  color: rgb(226, 232, 240);
+  border-color: rgba(148, 163, 184, 0.5);
+}
+
+.main-tab:hover,
+.run-mode-chip:hover,
+.config-sub-tab:hover,
+.module-chip:hover {
+  border-color: rgb(37, 99, 235);
+  background: rgba(219, 234, 254, 0.85);
+  color: rgb(30, 64, 175);
+}
+
+.dark .main-tab:hover,
+.dark .run-mode-chip:hover,
+.dark .config-sub-tab:hover,
+.dark .module-chip:hover {
+  border-color: rgb(96, 165, 250);
+  background: rgba(30, 58, 138, 0.55);
+  color: rgb(219, 234, 254);
+}
+
+.run-mode-chip span + span {
+  color: rgb(55, 65, 81);
+}
+
+.dark .run-mode-chip span + span {
+  color: rgb(203, 213, 225);
+}
+
+.run-mode-chip.active span + span {
+  color: rgb(30, 64, 175);
+}
+
+.dark .run-mode-chip.active span + span {
+  color: rgb(191, 219, 254);
+}
+
+.run-mode-chip[data-run-mode='clean'] {
+  border-color: rgba(220, 38, 38, 0.55);
+  color: rgb(153, 27, 27);
+}
+
+.dark .run-mode-chip[data-run-mode='clean'] {
+  border-color: rgba(248, 113, 113, 0.6);
+  color: rgb(254, 202, 202);
+}
+
+.run-mode-chip[data-run-mode='clean']:hover {
+  border-color: rgb(220, 38, 38);
+  background: rgba(254, 226, 226, 0.9);
+  color: rgb(127, 29, 29);
+}
+
+.dark .run-mode-chip[data-run-mode='clean']:hover {
+  background: rgba(127, 29, 29, 0.5);
+  color: rgb(254, 226, 226);
+}
+
+.run-mode-chip[data-run-mode='clean'].active {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.28), rgba(245, 158, 11, 0.22));
+  color: rgb(127, 29, 29);
+  border-color: rgb(220, 38, 38);
+  box-shadow: inset 0 0 0 1px rgb(220, 38, 38);
+}
+
+.dark .run-mode-chip[data-run-mode='clean'].active {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.4), rgba(245, 158, 11, 0.3));
+  color: rgb(254, 226, 226);
+  border-color: rgb(248, 113, 113);
+  box-shadow: inset 0 0 0 1px rgb(248, 113, 113);
+}
+
+.run-mode-chip[data-run-mode='clean'].active span + span {
+  color: rgb(153, 27, 27);
+}
+
+.dark .run-mode-chip[data-run-mode='clean'].active span + span {
+  color: rgb(254, 202, 202);
 }
 
 .main-tab.active,
 .run-mode-chip.active,
 .config-sub-tab.active {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.15), rgba(6, 182, 212, 0.15));
-  color: rgb(37, 99, 235);
-  border-color: rgba(59, 130, 246, 0.3);
-  font-weight: 600;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.3), rgba(6, 182, 212, 0.28));
+  color: rgb(30, 64, 175);
+  border-color: rgb(37, 99, 235);
+  box-shadow: inset 0 0 0 1px rgb(37, 99, 235);
+  font-weight: 700;
 }
 
 .dark .main-tab.active,
 .dark .run-mode-chip.active,
 .dark .config-sub-tab.active {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(6, 182, 212, 0.25));
-  color: rgb(96, 165, 250);
-  border-color: rgba(59, 130, 246, 0.4);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.45), rgba(6, 182, 212, 0.4));
+  color: rgb(219, 234, 254);
+  border-color: rgb(96, 165, 250);
+  box-shadow: inset 0 0 0 1px rgb(96, 165, 250);
 }
 
 .dark .module-chip {
-  color: rgb(156, 163, 175);
+  background: rgba(30, 41, 59, 0.8);
+  color: rgb(226, 232, 240);
+  border-color: rgba(148, 163, 184, 0.5);
 }
 
 .module-chip.active {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.15), rgba(6, 182, 212, 0.15));
-  color: rgb(37, 99, 235);
-  border-color: rgba(59, 130, 246, 0.3);
-  font-weight: 600;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.3), rgba(6, 182, 212, 0.28));
+  color: rgb(30, 64, 175);
+  border-color: rgb(37, 99, 235);
+  box-shadow: inset 0 0 0 1px rgb(37, 99, 235);
+  font-weight: 700;
 }
 
 .dark .module-chip.active {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(6, 182, 212, 0.25));
-  color: rgb(96, 165, 250);
-  border-color: rgba(59, 130, 246, 0.4);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.45), rgba(6, 182, 212, 0.4));
+  color: rgb(219, 234, 254);
+  border-color: rgb(96, 165, 250);
+  box-shadow: inset 0 0 0 1px rgb(96, 165, 250);
 }
 
 .toggle-switch {
@@ -210,7 +330,7 @@ svg.w-12 { width: 3rem; height: 3rem; }
   right: 0;
   bottom: 0;
   left: 0;
-  background-color: rgb(209, 213, 219);
+  background-color: rgb(203, 213, 225);
   transition: 0.3s;
   border-radius: 26px;
 }
@@ -241,22 +361,39 @@ svg.w-12 { width: 3rem; height: 3rem; }
 }
 
 .cmd-toggle {
-  color: rgb(107, 114, 128);
+  color: rgb(55, 65, 81);
+  border: 1px solid rgba(100, 116, 139, 0.45);
+  cursor: pointer;
 }
 
 .dark .cmd-toggle {
-  color: rgb(156, 163, 175);
+  color: rgb(203, 213, 225);
+  border-color: rgba(148, 163, 184, 0.5);
+}
+
+.cmd-toggle:hover {
+  border-color: rgb(37, 99, 235);
+  color: rgb(30, 64, 175);
+}
+
+.dark .cmd-toggle:hover {
+  border-color: rgb(96, 165, 250);
+  color: rgb(219, 234, 254);
 }
 
 .cmd-toggle.active {
-  background: white;
-  color: rgb(37, 99, 235);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  background: rgb(219, 234, 254);
+  color: rgb(30, 64, 175);
+  border-color: rgb(37, 99, 235);
+  box-shadow: inset 0 0 0 1px rgb(37, 99, 235);
+  font-weight: 700;
 }
 
 .dark .cmd-toggle.active {
-  background: rgb(75, 85, 99);
-  color: rgb(96, 165, 250);
+  background: rgba(30, 58, 138, 0.7);
+  color: rgb(219, 234, 254);
+  border-color: rgb(96, 165, 250);
+  box-shadow: inset 0 0 0 1px rgb(96, 165, 250);
 }
 
 .scrollbar-thin::-webkit-scrollbar {
@@ -276,10 +413,10 @@ svg.w-12 { width: 3rem; height: 3rem; }
   background: rgba(75, 85, 99, 0.5);
 }
 
-.log-info { color: rgb(59, 130, 246); }
-.log-success { color: rgb(16, 185, 129); }
-.log-warn { color: rgb(245, 158, 11); }
-.log-error { color: rgb(239, 68, 68); }
+.log-info { color: rgb(147, 197, 253); }
+.log-success { color: rgb(110, 231, 183); }
+.log-warn { color: rgb(252, 211, 77); }
+.log-error { color: rgb(252, 165, 165); }
 
 .rule-item {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(248, 250, 252, 0.82));
@@ -345,11 +482,11 @@ svg.w-12 { width: 3rem; height: 3rem; }
 .rule-list-subtitle {
   margin-top: 3px;
   font-size: 12px;
-  color: rgb(107, 114, 128);
+  color: rgb(55, 65, 81);
 }
 
 .dark .rule-list-subtitle {
-  color: rgb(148, 163, 184);
+  color: rgb(203, 213, 225);
 }
 
 .rule-meta-wrap {
@@ -463,11 +600,11 @@ svg.w-12 { width: 3rem; height: 3rem; }
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgb(107, 114, 128);
+  color: rgb(55, 65, 81);
 }
 
 .dark .rule-label {
-  color: rgb(148, 163, 184);
+  color: rgb(203, 213, 225);
 }
 
 .rule-input {
@@ -489,7 +626,11 @@ svg.w-12 { width: 3rem; height: 3rem; }
 }
 
 .rule-input::placeholder {
-  color: rgb(156, 163, 175);
+  color: rgb(75, 85, 99);
+}
+
+.dark .rule-input::placeholder {
+  color: rgb(148, 163, 184);
 }
 
 .dark .rule-input {
@@ -501,8 +642,9 @@ svg.w-12 { width: 3rem; height: 3rem; }
 .rule-delete-btn {
   flex-shrink: 0;
   border-radius: 999px;
-  background: rgba(239, 68, 68, 0.1);
-  color: rgb(239, 68, 68);
+  background: rgba(239, 68, 68, 0.14);
+  color: rgb(185, 28, 28);
+  border: 1px solid rgba(220, 38, 38, 0.45);
   padding: 8px 12px;
   font-size: 12px;
   font-weight: 700;
@@ -565,18 +707,101 @@ svg.w-12 { width: 3rem; height: 3rem; }
 }
 
 .status-running {
-  background: rgba(16, 185, 129, 0.15) !important;
-  color: rgb(16, 185, 129) !important;
+  background: rgba(16, 185, 129, 0.2) !important;
+  color: rgb(4, 120, 87) !important;
+  border: 1px solid rgba(4, 120, 87, 0.5);
+}
+
+.dark .status-running {
+  background: rgba(16, 185, 129, 0.25) !important;
+  color: rgb(110, 231, 183) !important;
+  border-color: rgba(52, 211, 153, 0.6);
 }
 
 .status-stopped {
-  background: rgba(239, 68, 68, 0.15) !important;
-  color: rgb(239, 68, 68) !important;
+  background: rgba(239, 68, 68, 0.16) !important;
+  color: rgb(185, 28, 28) !important;
+  border: 1px solid rgba(185, 28, 28, 0.45);
+}
+
+.dark .status-stopped {
+  background: rgba(239, 68, 68, 0.25) !important;
+  color: rgb(252, 165, 165) !important;
+  border-color: rgba(248, 113, 113, 0.6);
 }
 
 .status-pending {
-  background: rgba(245, 158, 11, 0.15) !important;
-  color: rgb(245, 158, 11) !important;
+  background: rgba(245, 158, 11, 0.2) !important;
+  color: rgb(180, 83, 9) !important;
+  border: 1px solid rgba(180, 83, 9, 0.5);
+}
+
+.dark .status-pending {
+  background: rgba(245, 158, 11, 0.25) !important;
+  color: rgb(252, 211, 77) !important;
+  border-color: rgba(251, 191, 36, 0.6);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: rgb(75, 85, 99);
+  opacity: 1;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: rgb(148, 163, 184);
+  opacity: 1;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background-color: rgb(229, 231, 235) !important;
+  color: rgb(75, 85, 99) !important;
+  box-shadow: none !important;
+}
+
+.dark button:disabled {
+  background-color: rgb(51, 65, 85) !important;
+  color: rgb(203, 213, 225) !important;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background-color: rgb(243, 244, 246);
+  color: rgb(75, 85, 99);
+}
+
+.dark input:disabled,
+.dark select:disabled,
+.dark textarea:disabled {
+  background-color: rgb(30, 41, 59);
+  color: rgb(203, 213, 225);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid rgb(37, 99, 235);
+  outline-offset: 2px;
+}
+
+.dark button:focus-visible,
+.dark input:focus-visible,
+.dark select:focus-visible,
+.dark textarea:focus-visible,
+.dark a:focus-visible {
+  outline-color: rgb(96, 165, 250);
 }
 
 select {
@@ -598,4 +823,55 @@ select {
 .dark select option {
   background-color: rgb(15, 23, 42);
   color: rgb(241, 245, 249);
+}
+
+.ikb-root[data-fileuni-plugin='1'] {
+  background: #f8fafc;
+}
+
+.ikb-root[data-fileuni-plugin='1'].dark {
+  background: #0f172a;
+}
+
+.ikb-root[data-fileuni-plugin='1'] header {
+  background: rgba(248, 250, 252, 0.85);
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+.ikb-root[data-fileuni-plugin='1'].dark header {
+  background: rgba(15, 23, 42, 0.85);
+  border-bottom-color: rgba(148, 163, 184, 0.16);
+}
+
+.ikb-root[data-fileuni-plugin='1'] .glass-card {
+  border-radius: 1rem;
+  box-shadow: none;
+}
+
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  border: 1px solid rgba(100, 116, 139, 0.55);
+}
+
+.dark input:not([type='checkbox']):not([type='radio']),
+.dark select,
+.dark textarea {
+  border-color: rgba(148, 163, 184, 0.55);
+}
+
+button[class*='bg-white'],
+button[class*='bg-gray-100'] {
+  border: 1px solid rgba(100, 116, 139, 0.45);
+}
+
+.dark button[class*='bg-white'],
+.dark button[class*='bg-gray-100'] {
+  border-color: rgba(148, 163, 184, 0.5);
+}
+
+.dark .rule-delete-btn {
+  background: rgba(239, 68, 68, 0.22);
+  color: rgb(252, 165, 165);
+  border-color: rgba(248, 113, 113, 0.6);
 }

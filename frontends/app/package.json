@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "astro dev --host 0.0.0.0 --port 4321",
     "check": "astro check",
-    "build": "astro build",
+    "build": "astro build && vite build --config vite.mount.config.mjs",
     "preview": "astro preview --host 0.0.0.0 --port 4321",
     "test": "bunx vitest run",
     "test:ci": "bunx vitest run --reporter=verbose",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:mount": "vite build --config vite.mount.config.mjs"
   },
   "dependencies": {
     "astro": "^4.16.0",
@@ -26,6 +27,7 @@
     "postcss": "^8.5.8",
     "tailwindcss": "^4.2.1",
     "typescript": "^5.8.3",
+    "vite": "^5.4.21",
     "vitest": "^4.1.2"
   }
 }

@@ -146,7 +146,7 @@ fn online_save_visual_yaml_over_lua_converts() {
 }
 
 #[test]
-fn online_save_yaml_keeps_file_and_makes_backup() {
+fn online_save_yaml_keeps_file_without_backup() {
     let dir = temp_dir("save-yaml");
     let yaml_path = dir.join("config.yml");
     fs::write(&yaml_path, YAML_CONFIG).unwrap();
@@ -157,10 +157,7 @@ fn online_save_yaml_keeps_file_and_makes_backup() {
     assert!(!saved.converted_from_lua);
     assert_eq!(saved.path, yaml_path);
     assert_eq!(fs::read_to_string(&yaml_path).unwrap(), edited);
-    assert_eq!(
-        fs::read_to_string(dir.join("config.yml.bak")).unwrap(),
-        YAML_CONFIG
-    );
+    assert!(!dir.join("config.yml.bak").exists());
     let _ = fs::remove_dir_all(&dir);
 }
 

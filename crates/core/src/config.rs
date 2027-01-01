@@ -676,7 +676,6 @@ pub fn save_online_config(
                 ));
             }
             validate_save_path(current_path)?;
-            backup_config_file(current_path)?;
             write_config_file(current_path, text.as_bytes())?;
             Ok(SavedConfig {
                 config: parsed.config,
@@ -751,15 +750,6 @@ fn write_temp_config_file(path: &Path, data: &[u8]) -> Result<(), ConfigError> {
     {
         fs::write(path, data).map_err(ConfigError::WriteFailed)
     }
-}
-
-fn backup_config_file(path: &Path) -> Result<(), ConfigError> {
-    if !path.is_file() {
-        return Ok(());
-    }
-    let backup_path = PathBuf::from(format!("{}.bak", path.display()));
-    fs::copy(path, &backup_path).map_err(ConfigError::WriteFailed)?;
-    Ok(())
 }
 
 fn write_config_file(path: &Path, data: &[u8]) -> Result<(), ConfigError> {

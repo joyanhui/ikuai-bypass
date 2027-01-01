@@ -20,6 +20,7 @@
         docsPackages
         playwrightPackages
         playwrightLibPath
+        zigPackages
         ;
 
       bootstrapReleaseTools = pkgs.writeShellScriptBin "ikb-bootstrap-release-tools" ''
@@ -37,6 +38,7 @@
           ++ jsPackages
           ++ docsPackages.jekyll
           ++ playwrightPackages
+          ++ zigPackages
           ++ [ bootstrapReleaseTools ];
 
         env = rustPackages.env // desktopPackages.env // android.env // {

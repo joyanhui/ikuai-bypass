@@ -15,6 +15,12 @@
 ## 开发环境
 - 进入仓库目录后执行 `nix develop`（或 direnv），获得 Rust/前端/Hugo 开发环境。
 
+## 编译构建
+- 以后编译统一用脚本：`./script/build.sh [target]`，默认目标 `x86_64-unknown-linux-musl`，产物 `target/<target>/release/ikb-cli`。
+- 脚本用 zig 做交叉编译（zig cc/c++/ar 包装），先构建前端 dist 再编 CLI；跳过前端用 `SKIP_FRONTEND=1`。
+- Rust 一律用日更版 nightly，锁定 `nightly-2027-01-01`，不用稳定版，不跟进新版。
+- devShell 带 zig（`nix develop` 进入）。
+
 ## 仓库结构
 ```text
 ikuai-bypass/

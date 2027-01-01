@@ -175,6 +175,8 @@ let
     packages = pkgList "rustup|cargo-tauri|sccache|mold|cargo-edit|cargo-nextest|cargo-binstall|cargo-release|lldb|llvmPackages_19.clang|llvmPackages_19.libclang|llvmPackages_19.libllvm|llvmPackages_19.lld|gcc|gnumake|cmake|ninja|binutils|patchelf";
     env = {
       RUSTFLAGS = rustFlags;
+      CC = "gcc";
+      CXX = "g++";
       RUSTC_WRAPPER = "sccache";
       SCCACHE_CACHE_SIZE = "30G";
       CARGO_BUILD_JOBS = "12";

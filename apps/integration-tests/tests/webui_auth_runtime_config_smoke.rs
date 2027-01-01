@@ -1,10 +1,10 @@
 // 覆盖点：
 // 1) CLI 内置 WebUI 的 BasicAuth 认证；
-// 2) /api/config 与 /api/save-raw 的真实配置读写链路；
+// 2) /api/config 与 /api/save-config 的真实配置读写链路；
 // 3) /api/runtime/run-once 与 /api/runtime/stop 的任务启动/停止状态流转。
 // Coverage:
 // 1) BasicAuth for the built-in CLI WebUI.
-// 2) Real config read/write flow via /api/config and /api/save-raw.
+// 2) Real config read/write flow via /api/config and /api/save-config.
 // 3) Task start/stop state transitions through /api/runtime/run-once and /api/runtime/stop.
 mod common;
 
@@ -121,7 +121,7 @@ async fn webui_auth_runtime_config_smoke() -> Result<(), String> {
         .replace("cron: \"\"", "cron: \"*/2 * * * * *\"")
         .replace("nexthop: 192.168.1.2", "nexthop: 192.168.1.99");
     let save_status = http_post_json_expect_status(
-        &format!("{base_url}/api/save-raw"),
+        &format!("{base_url}/api/save-config"),
         auth,
         &json!({
             "yaml_text": updated_yaml,

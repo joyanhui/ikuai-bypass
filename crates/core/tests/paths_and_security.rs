@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use ikb_core::config::{Config, ConfigError, validate_save_path};
+use ikb_core::config::{ConfigError, ConfigFormat, save_online_config, validate_save_path};
 use ikb_core::paths;
 
 #[test]
@@ -65,7 +65,7 @@ fn symlink_is_rejected() {
 }
 
 #[test]
-fn save_raw_yaml_creates_missing_parent_dirs() {
+fn save_yaml_creates_missing_parent_dirs() {
     use std::fs;
 
     let pid = std::process::id();
@@ -80,8 +80,9 @@ password: pass
 cron: ""
 "#;
 
-    let cfg = Config::validate_and_save_raw_yaml(yaml, &config_path)
-        .unwrap_or_else(|e| panic!("save should create parent dirs: {e}"));
+    let cfg = save_online_config(&config_path, yaml, ConfigFormat::Yaml)
+        .unwrap_or_else(|e| panic!("save should create parent dirs: {e}"))
+        .config;
 
     assert_eq!(cfg.ikuai_url, "http://192.168.9.1");
     assert!(config_path.is_file(), "config file should be created");

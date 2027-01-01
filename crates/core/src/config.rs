@@ -455,12 +455,6 @@ impl Config {
         write_config_file(path.as_ref(), data.as_bytes())
     }
 
-    pub fn validate_and_save_raw_yaml(
-        raw: &str,
-        path: impl AsRef<Path>,
-    ) -> Result<Self, ConfigError> {
-        Ok(save_online_config(path.as_ref(), raw, ConfigFormat::Yaml)?.config)
-    }
 
     pub fn yaml_has_explicit_mode(raw: &str) -> bool {
         Self::raw_has_explicit_mode(raw, ConfigFormat::Yaml)

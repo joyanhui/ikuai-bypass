@@ -100,7 +100,6 @@ pub async fn start_web_server(
         .route("/api/config", get(api_config))
         .route("/api/config/default", get(api_default_config))
         .route("/api/diagnostics/report", get(api_diagnostics_report))
-        .route("/api/save-raw", post(api_save_config))
         .route("/api/save-config", post(api_save_config))
         .route("/api/config/parse", post(api_parse_config))
         .route("/api/remote/fetch", post(api_remote_fetch))

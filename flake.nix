@@ -44,19 +44,22 @@
         };
 
         shellHook = ''
+          export CC=gcc
+          export CXX=g++
           export PATH="$HOME/.cargo/bin:/run/current-system/sw/bin:/etc/profiles/per-user/$USER/bin:$PATH"
           export SCCACHE_DIR="$HOME/.cache/sccache"
 
           echo "==========================================================="
           echo "== iKuai Bypass devShell =="
           echo "  Rust 工具链由 rustup 管理，首次进入请执行："
-          echo "    rustup default stable"
+          echo "    rustup toolchain install nightly-2027-01-01 && rustup default nightly-2027-01-01"
           echo "  bun 依赖："
           echo "    bun install"
           echo "  Jekyll 文档本地预览："
           echo "    bundle install && bundle exec jekyll serve"
           echo "==========================================================="
-          if [ -t 0 ] && command -v fish >/dev/null 2>&1; then
+          case "$-" in *i*) ;; *) export __FISH_DEVSHELL=skip ;; esac
+          if [ -z "''${__FISH_DEVSHELL:-}" ] && [ -t 0 ] && command -v fish >/dev/null 2>&1; then
             export __FISH_DEVSHELL=1
             exec fish
           fi
